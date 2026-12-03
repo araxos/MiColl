@@ -712,7 +712,8 @@ function MonthCardBase({
     // collab-only months have nothing to delete, remove the link on the reward instead
     if (!month.collabOnly) {
       items.push({
-        label: skipped ? t("Delete break") : t("Delete month"),
+        // a card with its own name isn't a month
+        label: skipped ? t("Delete break") : (month.month ?? 0) > 12 ? t("Delete card") : t("Delete month"),
         icon: <Trash2 className="h-4 w-4" />,
         danger: true,
         // break/empty month -> delete the period, otherwise delete its rewards

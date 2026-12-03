@@ -209,13 +209,16 @@ fn target_dir(row: &Row, managed_root: &Path) -> PathBuf {
     if let Some(n) = row.number {
         period_dir = period_dir.join(indexer::fmt_number_label(n));
     } else if row.style == "monthly" || row.style == "custom" {
-        let named = |name: &Option<String>| name.as_deref().filter(|_| row.style == "custom").map(sanitize);
+        // monthly: only its named cards ("Videos") have names, the years are numbers
+        let named = |name: &Option<String>, custom_only: bool| {
+            name.as_deref().filter(|_| row.style == "custom" || !custom_only).map(sanitize)
+        };
         period_dir = match row.year {
-            Some(y) => period_dir.join(named(&row.year_name).unwrap_or_else(|| y.to_string())),
+            Some(y) => period_dir.join(named(&row.year_name, true).unwrap_or_else(|| y.to_string())),
             None => period_dir.join("Misc"),
         };
         if let Some(m) = row.month {
-            period_dir = period_dir.join(named(&row.month_name).unwrap_or_else(|| format!("{:02}", m)));
+            period_dir = period_dir.join(named(&row.month_name, false).unwrap_or_else(|| format!("{:02}", m)));
         }
     }
     // a root reward has no subfolder, its files are in the month folder
@@ -982,6 +985,104 @@ mod tests {
         assert_eq!(labels, ["Erster", "Maerz", "Misc", "Teil 2", "Teil 3", "Winter"]);
         assert_eq!(db::custom_year_known(&conn, id, Some("Patreon"), "winter").unwrap(), Some(1));
         assert_eq!(db::custom_month_known(&conn, id, Some("Patreon"), 1, "ERSTER").unwrap(), Some(13));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// a monthly platform's year can have named cards beside its months: the folder with
+    /// the name is the card, the folders in it its rewards
+    #[test]
+    fn named_cards_in_a_monthly_year() {
+        let base = std::env::temp_dir().join(format!("micoll_named_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let coll = base.join("coll");
+        let nora = coll.join("MiColl/Nora/Patreon");
+        for f in [
+            "2026/03/Set/01.jpg",
+            "2026/Loose/02.jpg",
+            "2026/Clips/One/03.jpg",
+            "2026/Clips/Two/04.jpg",
+            "2026/Clips/Cat/Deep/05.jpg",
+        ] {
+            touch(&nora.join(f));
+        }
+        let conn = db::open(&base.join("t.db")).unwrap();
+        let managed_root = db::Root {
+            id: 1,
+            path: coll.join("MiColl").to_string_lossy().to_string(),
+            label: None,
+            default_platform: None,
+        };
+        let periods_of = |conn: &Connection| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT p.label, p.year, p.month, COUNT(r.id) FROM periods p
+                     LEFT JOIN rewards r ON r.period_id = p.id GROUP BY p.id",
+                )
+                .unwrap();
+            let mut out: Vec<(String, Option<i64>, Option<i64>, i64)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            out.sort();
+            out
+        };
+        indexer::scan_root(&conn, &managed_root).unwrap();
+        let before = periods_of(&conn);
+        // without a card of that name the word folder is what it was before
+        assert!(!before.iter().any(|p| p.2.is_some_and(|m| m >= 13)), "{before:?}");
+
+        let id = db::artist_id_by_name(&conn, "Nora").unwrap().unwrap();
+        assert_eq!(db::named_cards_artist(&conn, "Nora", Some("Patreon")).unwrap(), Some(id));
+        let clips = db::custom_month(&conn, id, Some("Patreon"), 2026, "Clips").unwrap();
+        assert_eq!(clips, 13);
+        indexer::scan_root(&conn, &managed_root).unwrap();
+        let after = periods_of(&conn);
+        assert_eq!(
+            after,
+            [
+                ("2026".to_string(), Some(2026), None, 1),
+                ("2026-03".to_string(), Some(2026), Some(3), 1),
+                ("Clips".to_string(), Some(2026), Some(13), 3),
+            ]
+        );
+        let cat: Option<String> =
+            conn.query_row("SELECT category FROM rewards WHERE title = 'Deep'", [], |r| r.get(0)).unwrap();
+        assert_eq!(cat.as_deref(), Some("Cat"));
+
+        // nothing wants to move, the card's folder is its name
+        let s = organize_collection(&conn, &coll.to_string_lossy(), |_, _, _| {}).unwrap();
+        assert_eq!(s.moved, 0, "errors: {:?}", s.errors);
+
+        // a reward put in the card moves into its folder
+        let card: i64 = conn
+            .query_row("SELECT id FROM periods WHERE year = 2026 AND month = ?1", [clips], |r| r.get(0))
+            .unwrap();
+        conn.execute("UPDATE rewards SET period_id = ?1 WHERE title = 'Loose'", [card]).unwrap();
+        let s = organize_collection(&conn, &coll.to_string_lossy(), |_, _, _| {}).unwrap();
+        assert_eq!(s.moved, 1, "errors: {:?}", s.errors);
+        assert!(nora.join("2026/Clips/Loose/02.jpg").exists());
+        indexer::scan_root(&conn, &managed_root).unwrap();
+        assert!(periods_of(&conn).contains(&("Clips".to_string(), Some(2026), Some(13), 4)));
+
+        // an empty named card stays (the user deletes it), an empty month doesn't
+        let extra = db::custom_month(&conn, id, Some("Patreon"), 2026, "Extras").unwrap();
+        assert_eq!(extra, 14);
+        let key = indexer::period_key("Nora", Some("Patreon"), Some(2026), Some(extra), None);
+        indexer::upsert_period(&conn, id, Some("Patreon"), Some(2026), Some(extra), None, "Extras", &key, false).unwrap();
+        let key = indexer::period_key("Nora", Some("Patreon"), Some(2026), Some(7), None);
+        indexer::upsert_period(&conn, id, Some("Patreon"), Some(2026), Some(7), None, "2026-07", &key, false).unwrap();
+        db::delete_rewards(&conn, &[]).unwrap(); // cleans up the empty ones
+        let now = periods_of(&conn);
+        assert!(now.contains(&("Extras".to_string(), Some(2026), Some(14), 0)), "{now:?}");
+        assert!(!now.iter().any(|p| p.2 == Some(7)), "{now:?}");
+
+        // the same names on a custom platform don't stay empty
+        db::set_artist_release_style(&conn, "Nora", "custom").unwrap();
+        assert_eq!(db::named_cards_artist(&conn, "Nora", Some("Patreon")).unwrap(), None);
+        db::delete_rewards(&conn, &[]).unwrap();
+        assert!(!periods_of(&conn).iter().any(|p| p.0 == "Extras"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

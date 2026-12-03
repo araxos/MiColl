@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ChevronLeft, Plus, PanelRight, BadgeCheck, ClipboardList, Trash2, Coffee, CopyCheck, RefreshCw, Star, Heart, Images, Calendar, CalendarOff, Check, FolderPlus, Hash, HardDrive, DatabaseBackup, BellOff, Info, Pencil } from "lucide-react";
+import { ChevronLeft, Plus, PanelRight, BadgeCheck, ClipboardList, Trash2, Coffee, CopyCheck, RefreshCw, Star, Heart, Images, Calendar, CalendarOff, Check, FolderPlus, Hash, HardDrive, DatabaseBackup, BellOff, Info, Pencil, SquarePlus, FolderOpen } from "lucide-react";
 import { SakuraBlossomIcon } from "@/lib/classIcons";
 import { RubyCheckMark } from "@/components/RubyCardFrame";
 import { Layout } from "@/components/Layout";
@@ -150,6 +150,10 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
   useEffect(() => onPageDetails(() => setSidebar(true)), []);
   // "New folder" next to Details, the dialog asks for the name and year
   const [newFolderOpen, setNewFolderOpen] = useState(false);
+  // the year it opens with (from a year's right-click "New → Folder")
+  const [newFolderYear, setNewFolderYear] = useState<string | undefined>(undefined);
+  // "New card" (monthly): a card with its own name in a year, maybe that year already
+  const [newCard, setNewCard] = useState<{ year?: number } | null>(null);
   // place for the dateless grid's "Select" button next to Details
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const [platformPickerOpen, setPlatformPickerOpen] = useState(false);
@@ -420,6 +424,12 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
       for (const months of map.values()) {
         months.sort((a, b) => byPlace(a.monthPos, a.month ?? 0, b.monthPos, b.month ?? 0));
       }
+    } else {
+      // the named cards ("Videos") after the months, in the order they were made
+      for (const months of map.values()) {
+        const named = months.filter(isNamedCard).sort((a, b) => (a.month ?? 0) - (b.month ?? 0));
+        if (named.length) months.splice(0, months.length, ...months.filter((m) => !isNamedCard(m)), ...named);
+      }
     }
     return [...map.entries()].sort((a, b) => {
       if (a[0] === null) return 1;
@@ -488,6 +498,29 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
       });
     } catch (e) {
       showToast({ tone: "error", title: t("Couldn’t create folder"), detail: `${e}` });
+    }
+  };
+
+  // a card with its own name ("Videos") beside the months of a year
+  const createCard = async (name: string, year?: string) => {
+    setNewCard(null);
+    if (!artist || !platform || !backed) return;
+    const typed = (year ?? "").trim();
+    if (!/^\d{4}$/.test(typed)) {
+      showToast({ tone: "error", title: t("Couldn’t create the card"), detail: t("Pick a year for the card.") });
+      return;
+    }
+    const plat = platform.name === "Unsorted" ? null : platform.name;
+    try {
+      await api.addNamedCard(artist.id, plat, Number(typed), name);
+      await refresh();
+      showToast({
+        tone: "success",
+        title: tf("Created card “{name}”", { name }),
+        detail: `${plat ?? "Unsorted"} · ${typed}`,
+      });
+    } catch (e) {
+      showToast({ tone: "error", title: t("Couldn’t create the card"), detail: `${e}` });
     }
   };
 
@@ -1360,11 +1393,33 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
                 )}
               </div>
             )}
+            {/* New card (monthly): a card with its own name in a year, like a month */}
+            {backed && style === "monthly" && platform && (
+              <button
+                onClick={() => setNewCard({})}
+                aria-label={t("New card")}
+                aria-description={t("A card with its own name in a year, like a month (e.g. Videos)")}
+                className={cn(
+                  "group inline-flex h-8 items-center px-2 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand-500",
+                  control,
+                )}
+              >
+                <span className="grid h-4 w-4 shrink-0 place-items-center">
+                  <SquarePlus className="h-4 w-4 text-white" />
+                </span>
+                <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-200 group-hover:ml-1.5 group-hover:max-w-[8rem] group-hover:opacity-100">
+                  {t("New card")}
+                </span>
+              </button>
+            )}
             {/* New folder (icon, label on hover = the hint, no title), picks the year in
                 its dialog */}
             {backed && platform && (
               <button
-                onClick={() => setNewFolderOpen(true)}
+                onClick={() => {
+                  setNewFolderYear(undefined);
+                  setNewFolderOpen(true);
+                }}
                 aria-label={t("New folder")}
                 aria-description={t("Create a new (empty) folder — pick a year or leave it under Misc")}
                 className={cn(
@@ -1567,6 +1622,16 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
                   year={year}
                   yearName={months.find((m) => m.yearName)?.yearName ?? null}
                   custom={custom}
+                  namedCards={style === "monthly"}
+                  onNewCard={style === "monthly" && backed ? (y) => setNewCard({ year: y }) : undefined}
+                  onNewFolder={
+                    backed
+                      ? (y) => {
+                          setNewFolderYear(y);
+                          setNewFolderOpen(true);
+                        }
+                      : undefined
+                  }
                   yearDrag={custom && year != null ? placeYears : undefined}
                   draggable={custom && !needle}
                   platform={platform?.name ?? null}
@@ -1604,6 +1669,7 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
             title={numbered ? t("New drop") : t("New folder")}
             initial={numbered ? t("New drop") : t("New folder")}
             years={platformYears}
+            initialYear={newFolderYear}
             yearWords={custom}
             hint={
               numbered
@@ -1620,6 +1686,26 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
             }
             onCreate={(name, year) => void createFolder(name, year)}
             onClose={() => setNewFolderOpen(false)}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {newCard && (
+          <NewFolderDialog
+            title={t("New card")}
+            initial=""
+            maxLength={NAMED_CARD_MAX}
+            years={platformYears.filter((y): y is number => typeof y === "number" && y >= 1000)}
+            initialYear={String(
+              newCard.year ??
+                platformYears.find((y): y is number => typeof y === "number" && y >= 1000) ??
+                new Date().getFullYear(),
+            )}
+            hint={t(
+              "A card with its own name in the year, next to its months. It opens like a month. The folder is created on disk too.",
+            )}
+            onCreate={(name, year) => void createCard(name, year)}
+            onClose={() => setNewCard(null)}
           />
         )}
       </AnimatePresence>
@@ -1746,10 +1832,21 @@ function NumberedSection({
  * One year section. Month periods are cards, rewards directly in the year show
  * inline (then the grid buttons go into the year header).
  */
+/** The longest name of a named card (the backend checks it too). */
+const NAMED_CARD_MAX = 15;
+
+/** A card with its own name in a real year of a monthly platform ("Videos"). */
+function isNamedCard(m: Month): boolean {
+  return m.year != null && m.year >= 1000 && m.month != null && m.month > 12 && !m.yearName;
+}
+
 function YearSection({
   year,
   yearName,
   custom,
+  namedCards,
+  onNewCard,
+  onNewFolder,
   yearDrag,
   draggable,
   platform,
@@ -1771,6 +1868,12 @@ function YearSection({
   yearName: string | null;
   /** The custom style: years and month cards can be renamed. */
   custom: boolean;
+  /** Monthly: the year can have cards with their own name beside its months. */
+  namedCards: boolean;
+  /** Monthly: make a named card in this year. */
+  onNewCard?: (year: number) => void;
+  /** Make a folder in this year (its name or number, "" = Misc). */
+  onNewFolder?: (year: string) => void;
   /** Custom style: this year's heading drags it. */
   yearDrag?: ReturnType<typeof useDragReorder>;
   /** Custom style: years and cards can be dragged right now. */
@@ -1798,7 +1901,7 @@ function YearSection({
   const t = useT();
   const tf = useTf();
   const tp = useTp();
-  const { openMenu, requestDelete, showToast } = useActions();
+  const { openMenu, requestDelete, showToast, rescanYear, rescanMonth } = useActions();
   const { backed } = useData();
   // custom style: drag the cards of this year
   const canDrag = draggable && backed && year != null;
@@ -1842,13 +1945,14 @@ function YearSection({
     });
   };
   const hasInline = yearRewards.length > 0;
-  // custom cards aren't months, so they aren't counted as such
+  // custom cards aren't months, so they aren't counted as such (nor the named ones)
+  const realMonths = monthPeriods.filter((m) => !isNamedCard(m)).length;
   const subtitle =
     monthPeriods.length === 0
       ? tp("{n} rewards", yearRewards.length)
-      : custom
+      : custom || realMonths === 0
         ? null
-        : tp("{n} months", monthPeriods.length);
+        : tp("{n} months", realMonths);
 
   // premium themes: the divider becomes a year progress bar
   const irid = !!glass;
@@ -1931,9 +2035,56 @@ function YearSection({
   }
 
   const [detailsOpen, setDetailsOpen] = useState(false);
+  // the year's folder and rescan go through one of its periods (they all know the year)
+  // (Misc has no year: it is one period, its own folder and rescan are that period's)
+  const anyPeriod = periodIds[0] as string | undefined;
+  // New ▸ Folder / Card, Details, Explorer, Reload: on the heading and on empty space
+  const yearItems = (): MenuItem[] => {
+    const make: MenuItem[] = [
+      ...(onNewFolder
+        ? [
+            {
+              label: t("Folder"),
+              icon: <FolderPlus className="h-4 w-4" />,
+              onClick: () => onNewFolder(yearName ?? (year != null ? String(year) : "")),
+            },
+          ]
+        : []),
+      ...(onNewCard && year != null && year >= 1000
+        ? [{ label: t("Card"), icon: <SquarePlus className="h-4 w-4" />, onClick: () => onNewCard(year) }]
+        : []),
+    ];
+    return [
+      ...(make.length ? [{ label: t("New"), icon: <Plus className="h-4 w-4" />, children: make }] : []),
+      { label: t("Details"), icon: <Info className="h-4 w-4" />, onClick: () => setDetailsOpen(true) },
+      ...(backed && anyPeriod
+        ? [
+            {
+              label: t("Show in Explorer"),
+              icon: <FolderOpen className="h-4 w-4" />,
+              onClick: () =>
+                void (year != null ? api.revealYear(anyPeriod) : api.revealPeriod(anyPeriod)).catch((e) =>
+                  showToast({ tone: "error", title: t("Couldn’t open the folder"), detail: `${e}` }),
+                ),
+              copyPath: () => api.folderPathOf(year != null ? "year" : "period", anyPeriod),
+            },
+            {
+              label: t("Reload"),
+              icon: <RefreshCw className="h-4 w-4" />,
+              onClick: () => (year != null ? rescanYear(artistId, anyPeriod) : rescanMonth(artistId, anyPeriod)),
+            },
+          ]
+        : []),
+    ];
+  };
+  // right-click on the year's empty space (cards and rewards have their own menus)
+  const spaceMenu = (e: React.MouseEvent) => {
+    if (e.defaultPrevented) return;
+    openMenu(e, yearItems());
+  };
   const yearMenu = (e: React.MouseEvent) =>
     openMenu(e, [
-      { label: t("Details"), icon: <Info className="h-4 w-4" />, onClick: () => setDetailsOpen(true) },
+      ...yearItems(),
       ...(custom && year != null
         ? [{ label: t("Rename"), icon: <Pencil className="h-4 w-4" />, onClick: () => setRenaming("year") }]
         : []),
@@ -2100,6 +2251,7 @@ function YearSection({
             onAnimationStart={() => setClipContent(true)}
             onAnimationComplete={() => setClipContent(false)}
             style={{ overflow: clipContent ? "hidden" : "visible" }}
+            onContextMenu={spaceMenu}
           >
             {monthPeriods.length > 0 && (
               <div
@@ -2144,7 +2296,7 @@ function YearSection({
                         month={m}
                         onOpen={onOpenMonth}
                         hideYear
-                        onRename={custom ? renameMonth : undefined}
+                        onRename={custom || (namedCards && isNamedCard(m)) ? renameMonth : undefined}
                       />
                     )}
                   </TileGate>
@@ -2159,6 +2311,7 @@ function YearSection({
                   shapeKey={`artist:${artistId}`}
                   toolbarHost={host}
                   hideNewFolder
+                  spaceMenu={(e) => openMenu(e, yearItems())}
                 />
               </div>
             )}
@@ -2181,6 +2334,7 @@ function YearSection({
           <NewFolderDialog
             title={t("Rename")}
             initial={renaming === "year" ? label : (renaming.plainLabel ?? renaming.label)}
+            maxLength={renaming !== "year" && namedCards && isNamedCard(renaming) ? NAMED_CARD_MAX : undefined}
             confirmLabel={t("Rename")}
             hint={t("The folder on disk is renamed too.")}
             onCreate={rename}

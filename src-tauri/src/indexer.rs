@@ -1387,24 +1387,31 @@ fn apply_custom(
     plan: &mut ImportPlan,
     default_platform: Option<&str>,
 ) -> rusqlite::Result<()> {
-    let mut creators: HashMap<(String, Option<String>), Option<i64>> = HashMap::new();
+    let mut creators: HashMap<(String, Option<String>), Option<(i64, String)>> = HashMap::new();
     let mut kept = Vec::with_capacity(plan.rewards.len());
     for mut r in std::mem::take(&mut plan.rewards) {
         let platform = r.platform.clone().or_else(|| default_platform.map(String::from));
         let key = (r.artist.clone(), platform.clone());
-        let artist_id = match creators.get(&key) {
-            Some(id) => *id,
+        let style = match creators.get(&key) {
+            Some(s) => s.clone(),
             None => {
-                let id = db::custom_artist(conn, &r.artist, platform.as_deref())?;
-                creators.insert(key, id);
-                id
+                let s = db::artist_style(conn, &r.artist, platform.as_deref())?
+                    .filter(|(_, s)| s == "custom" || s == "monthly");
+                creators.insert(key, s.clone());
+                s
             }
         };
-        let levels = artist_id.and_then(|_| period_levels(&r.folder, platform.as_deref(), &r.artist));
-        let (Some(artist_id), Some(levels)) = (artist_id, levels) else {
+        let levels = style.as_ref().and_then(|_| period_levels(&r.folder, platform.as_deref(), &r.artist));
+        let (Some((artist_id, style)), Some(levels)) = (style, levels) else {
             kept.push(r);
             continue;
         };
+        if style == "monthly" {
+            if let Some(r) = named_card(conn, artist_id, platform.as_deref(), &levels, r)? {
+                kept.push(r);
+            }
+            continue;
+        }
         if levels.is_empty() || is_dir_word(&levels[0], MISC_DIR) {
             kept.push(r);
             continue;
@@ -1432,6 +1439,37 @@ fn apply_custom(
     }
     plan.rewards = kept;
     Ok(())
+}
+
+/// Monthly style: a folder in a real year that has a card's name ("2026\Videos") is that
+/// card, the folders in it its rewards. Only names made in MiColl count, any other word
+/// folder in a year stays a reward of that year. None = the folder is only the card.
+fn named_card(
+    conn: &Connection,
+    artist_id: i64,
+    platform: Option<&str>,
+    levels: &[String],
+    mut r: DetectedReward,
+) -> rusqlite::Result<Option<DetectedReward>> {
+    let (Some(y), Some(word)) = (levels.first().and_then(|l| db::real_year(l)), levels.get(1)) else {
+        return Ok(Some(r));
+    };
+    if db::real_month(word).is_some() || is_dir_word(word, MISC_DIR) {
+        return Ok(Some(r));
+    }
+    let Some(m) = db::custom_month_known(conn, artist_id, platform, y, word)? else {
+        return Ok(Some(r));
+    };
+    // the card's folder without own files is no reward, only what's in it
+    if levels.len() == 2 && !dir_has_any_content(Path::new(&r.folder)) {
+        return Ok(None);
+    }
+    r.year = Some(y);
+    r.month = Some(m);
+    r.number = None;
+    r.root = levels.len() == 2;
+    r.category = if levels.len() > 3 { Some(levels[2].clone()) } else { None };
+    Ok(Some(r))
 }
 
 /// Analyze a folder WITHOUT writing anything. Detects one artist or a library of

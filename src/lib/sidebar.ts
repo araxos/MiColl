@@ -49,3 +49,12 @@ export const useSidebar = () => useFlag(SHOWN_KEY);
 
 export const setSidebarText = (on: boolean) => write(TEXT_KEY, on);
 export const useSidebarText = () => useFlag(TEXT_KEY);
+
+/* The Dock's pages can be hidden one by one with its gear (Dashboard can't). Wishlist and
+   graveyard keep the keys of the top bar buttons they were. */
+const WALLPAPERS_KEY = "micoll.dockWallpapers";
+const NOTES_KEY = "micoll.dockNotes";
+export const setDockWallpapers = (on: boolean) => write(WALLPAPERS_KEY, on);
+export const useDockWallpapers = () => useFlag(WALLPAPERS_KEY);
+export const setDockNotes = (on: boolean) => write(NOTES_KEY, on);
+export const useDockNotes = () => useFlag(NOTES_KEY);

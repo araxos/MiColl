@@ -38,7 +38,8 @@ export function MonthDetailPage({ onLock }: { onLock: () => void }) {
   // the header box, styled per theme
   const headerBox =
     accent === "iridescent"
-      ? "rounded-2xl border border-white/12 bg-zinc-900/42 backdrop-blur-xl"
+      ? // the year view's glass box: square, compact (ArtistPage glassBox)
+        "rounded-none border border-white/10 bg-zinc-900/32 px-4 py-2.5 shadow-lg shadow-black/20 backdrop-blur-xl [transform:translateZ(0)]"
       : accent === "cyberpunk"
         ? // The theme's plate: square, acid edge, cyan inner ring, and the cut
           // corner every cyberpunk surface in MiColl wears.
@@ -173,7 +174,8 @@ export function MonthDetailPage({ onLock }: { onLock: () => void }) {
     >
       <div
         // min-h-full so the drop target reaches the bottom of the window
-        className="min-h-full w-full px-6 py-6 2xl:px-10"
+        // iridescent: as close to the top bar as the dashboard's and year view's box
+        className={cn("min-h-full w-full px-6 pb-6 2xl:px-10", irid ? "pt-3" : "pt-6")}
         // drop target: drops go into this month
         data-drop-artist={artist.name}
         data-drop-nodate={artist.noDates ? "1" : "0"}
@@ -186,12 +188,17 @@ export function MonthDetailPage({ onLock }: { onLock: () => void }) {
         data-drop-style={platform.releaseStyle ?? undefined}
       >
         {/* month header (frosted on iridescent): Back + title + badges + actions */}
-        <div className={cn(casual ? "relative z-20 mb-4 px-4 pb-2.5 pt-3" : "mb-6 p-4", headerBox)}>
+        <div
+          className={cn(
+            casual ? "relative z-20 mb-4 px-4 pb-2.5 pt-3" : irid ? "mb-3" : "mb-6 p-4",
+            headerBox,
+          )}
+        >
           {/* top row: back on the left, month actions on the right */}
           <div
             className={cn(
               "flex flex-wrap items-center justify-between gap-2",
-              casual ? "mb-2" : "mb-3",
+              casual || irid ? "mb-2" : "mb-3",
             )}
           >
             <Button

@@ -86,6 +86,7 @@ export function RewardGrid({
   fillHeight = false,
   shapeScope = "year",
   shapeKey,
+  spaceMenu,
 }: {
   items: Item[];
   artistId?: string;
@@ -97,6 +98,8 @@ export function RewardGrid({
   defaultPeriodId?: string;
   /** Show "Add missing" (only when no template covers this platform). */
   allowMissing?: boolean;
+  /** Right-click on empty space opens this instead of "New folder here…" (a year's menu). */
+  spaceMenu?: (e: React.MouseEvent) => void;
   /** Hide the grid's own "New folder" button. */
   hideNewFolder?: boolean;
   /**
@@ -355,6 +358,10 @@ export function RewardGrid({
     if (!backed || selectMode) return;
     // tiles have their own menu, only empty space opens this one
     if ((e.target as HTMLElement).closest("[data-tile]")) return;
+    if (spaceMenu) {
+      spaceMenu(e);
+      return;
+    }
     if (!singlePeriodId) return;
     openMenu(e, [
       {

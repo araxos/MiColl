@@ -614,12 +614,19 @@ fn scan_dir(root: &Path, moved: &SdView, custom: &CustomView, dir: &Path, gravey
                 } else if is_year(&yname) || misc {
                     let year: Option<i32> = yname.parse().ok().filter(|_| is_year(&yname));
                     for mdir in moved.subdirs(&ydir) {
-                        let m = parse_month(&name_of(&mdir));
-                        let label = match (m, year) {
-                            (Some(mm), Some(y)) => format!("{:02}.{:02}", mm, y % 100),
-                            _ => name_of(&mdir),
+                        let name = name_of(&mdir);
+                        let date = parse_month(&name);
+                        // a card made in MiColl ("Videos"): its number (13 and up) and its
+                        // name, like a custom platform's card in a real year
+                        let card = match (date, year) {
+                            (None, Some(y)) => custom.month(&aname, &pname, y as i64, &name).map(|c| c as u32),
+                            _ => None,
                         };
-                        months.extend(month_dto(root, moved, &mdir, year, m, label, &pname));
+                        let label = match (date, year) {
+                            (Some(mm), Some(y)) => format!("{:02}.{:02}", mm, y % 100),
+                            _ => name,
+                        };
+                        months.extend(month_dto(root, moved, &mdir, year, date.or(card), label, &pname));
                     }
                 } else {
                     let (y, m, label) = parse_period(&yname);
@@ -632,7 +639,14 @@ fn scan_dir(root: &Path, moved: &SdView, custom: &CustomView, dir: &Path, gravey
             if named {
                 months.sort_by_key(|m| m.place);
             } else {
-                months.sort_by(|a, b| b.year.cmp(&a.year).then(b.month.cmp(&a.month)));
+                // in a year: the months newest first, then the named cards in the order
+                // they were made, then the rewards right in the year (like the desktop)
+                let rank = |m: &MonthDto| match m.month {
+                    Some(n) if n > 12 => (1, n as i64),
+                    Some(n) => (0, -(n as i64)),
+                    None => (2, 0),
+                };
+                months.sort_by(|a, b| b.year.cmp(&a.year).then(rank(a).cmp(&rank(b))));
             }
             platforms.push(PlatformDto { id: id_for(&rel(root, &pdir)), name: pname, months });
         }
@@ -3008,6 +3022,49 @@ mod custom_tests {
         // nothing changes for a platform that isn't custom
         let plain = scan(&base, &SdView::default(), &CustomView::default());
         assert!(plain[0].platforms[0].months.iter().all(|m| m.year_name.is_none()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// a monthly year's named cards ("Videos") reach the phone as cards with their name,
+    /// after the months
+    #[test]
+    fn named_cards_of_a_monthly_year_go_to_the_phone() {
+        let base = std::env::temp_dir().join(format!("micoll_bridge_named_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let put = |f: &str| {
+            let p = base.join("Nora/Patreon").join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"x").unwrap();
+        };
+        put("2026/03/Set/01.jpg");
+        put("2026/05/Set/02.jpg");
+        put("2026/Clips/One/03.jpg");
+        put("2026/Clips/Two/04.jpg");
+        put("2026/Extras/Bonus/05.jpg");
+        put("2026/Loose/06.jpg");
+        put("2025/Clips/Old/07.jpg");
+
+        let mut view = CustomView::default();
+        view.styles.insert(("nora".into(), None), "monthly".into());
+        view.months.insert(("nora".into(), "patreon".into(), 2026, "clips".into()), 13);
+        view.months.insert(("nora".into(), "patreon".into(), 2026, "extras".into()), 14);
+        let artists = scan(&base, &SdView::default(), &view);
+        let months = &artists[0].platforms[0].months;
+        let row: Vec<(Option<i32>, Option<u32>, &str, usize)> =
+            months.iter().map(|m| (m.year, m.month, m.label.as_str(), m.rewards.len())).collect();
+        assert_eq!(
+            row,
+            [
+                (Some(2026), Some(5), "05.26", 1),
+                (Some(2026), Some(3), "03.26", 1),
+                (Some(2026), Some(13), "Clips", 2),
+                (Some(2026), Some(14), "Extras", 1),
+                (Some(2026), None, "Loose", 1),
+                // the name is only a card in the year it was made in
+                (Some(2025), None, "Clips", 1),
+            ]
+        );
+        assert!(months.iter().all(|m| m.year_name.is_none()));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

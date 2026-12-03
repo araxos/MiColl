@@ -1,7 +1,6 @@
 /**
- * Setting: show the wishlist button in the top bar.
- * Right-click it to hide it. The page is still at /wishlist and in the settings
- * gear's right-click menu (where the button can be turned back on). Not in Settings.
+ * Setting: show the wishlist in the Dock (the bar on the left, SideBar). Switched with the
+ * Dock's gear. The key is still the one of the top bar button it used to be.
  */
 
 import { useEffect, useState } from "react";

@@ -407,6 +407,16 @@
   border-color: rgba(245, 194, 255, 0.3);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
+/* Settings on iridescent: square, compact boxes like the dashboard's and year view's
+   glass box. Every box there is a rounded-xl/2xl (sections, quick links, version, inner
+   rows, hints), so they all go square at once; small things (rounded-lg, pills) stay. */
+[data-accent="iridescent"] .settings-body :is(.rounded-xl, .rounded-2xl) {
+  border-radius: 0;
+}
+[data-accent="iridescent"] .settings-body .settings-glass {
+  padding: 16px;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.2), 0 4px 6px -4px rgba(0, 0, 0, 0.2);
+}
 /* sakura: blush pink to a hint of lilac over the dark box */
 [data-accent="sakura"] .glass-box {
   background-image: linear-gradient(
@@ -1615,6 +1625,10 @@ html[data-holo-freq="2"] :is(.ruby-run i, .ruby-frame-glow, .ruby-frame-sheen, .
 }
 .side-pop-row:hover {
   background-color: color-mix(in srgb, var(--color-brand-500) 14%, transparent);
+}
+/* the line between the gear panel's groups, in the panel's own edge colour */
+.side-pop-rule {
+  background-color: var(--side-edge);
 }
 html[data-classic-luxe="1"] .side-rail {
   border-right-color: color-mix(in srgb, var(--color-brand-400) 26%, transparent);

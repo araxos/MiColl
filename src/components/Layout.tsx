@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { cn } from "@/lib/utils";
 import { OverlayScrollbar } from "@/components/OverlayScrollbar";
 import { Button } from "@/components/ui/Button";
-import { Lock, Search, Settings, Tv, TvMinimal, Gift, Eye, EyeOff, History, Inbox, X } from "lucide-react";
+import { Lock, Search, Settings, Tv, TvMinimal, Eye, EyeOff, History, Inbox, X } from "lucide-react";
 import { LogoMenu } from "@/components/SideBar";
 import { GlobeSearchIcon } from "@/lib/globeSearchIcon";
 import { WindowControls } from "@/components/WindowControls";
@@ -24,16 +24,8 @@ import { usePasswordSet } from "@/lib/lock";
 import { useActions } from "@/actions";
 import { useData } from "@/store";
 import { useShowHidden, toggleShowHidden } from "@/lib/showHidden";
-import { useWishlistButton, setWishlistButton } from "@/lib/wishlistButton";
 import { useInboxCount, startInboxImports } from "@/components/InboxWatcher";
 import { useHistoryButton, setHistoryButton } from "@/lib/historyButton";
-import {
-  useGraveyardButton,
-  setGraveyardButton,
-  useGraveyardMode,
-  setGraveyardMode,
-} from "@/lib/graveyard";
-import { GraveyardIcon } from "@/lib/graveyardIcon";
 import { useTopbarHintSeen } from "@/lib/topbarHint";
 import { TopbarHint } from "@/components/TopbarHint";
 import { recordHistoryEntry } from "@/lib/nav";
@@ -118,7 +110,6 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
   const { artists, backed } = useData();
   const showHidden = useShowHidden();
   const hiddenCount = artists.filter((a) => a.hidden).length;
-  const wishlistButton = useWishlistButton();
   const historyButton = useHistoryButton();
   // the log lives in the backend, so only with a desktop library
   const showHistory = !safe && backed && historyButton;
@@ -129,16 +120,11 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
   useEffect(() => setHistoryOpen(false), [location.pathname]);
   const historyLit =
     historyOpen || (location.pathname === "/settings" && location.hash === "#history");
-  const graveyardButton = useGraveyardButton();
-  const graveyardMode = useGraveyardMode();
-  // only lit on the dashboard
-  const graveyardLit = graveyardMode && onDashboard;
   const topbarHintSeen = useTopbarHintSeen();
-  // the three hideable buttons are in one group so the hint bubble can point at them
+  // the hideable button has a group so the hint bubble can point at it (wishlist and
+  // graveyard are in the Dock now, see SideBar)
   const showCinema = onDashboard && cinemaButton;
-  const showWishlist = !safe && wishlistButton;
-  const showGraveyard = !safe && graveyardButton;
-  const hideableShown = showCinema || showWishlist || showGraveyard;
+  const hideableShown = showCinema;
   // only on the dashboard and not in cinema mode
   const showTopbarHint = !topbarHintSeen && hideableShown && onDashboard && !minimal;
 
@@ -311,74 +297,6 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
                 {minimal ? <TvMinimal className="h-4 w-4" /> : <Tv className="h-4 w-4" />}
               </Button>
             )}
-            {/* wishlist button (hidden in safe mode) */}
-            {showWishlist && (
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => navigate("/wishlist")}
-                onContextMenu={(e) =>
-                  openMenu(e, [
-                    {
-                      label: t("Hide this button"),
-                      icon: <EyeOff className="h-4 w-4" />,
-                      onClick: () => setWishlistButton(false),
-                    },
-                    { label: t("Right-click the gear to bring it back"), info: true },
-                  ])
-                }
-                title={t("Wishlist — what you still want (right-click to hide)")}
-                // data-lit: premium themes style a lit top bar button (see index.css)
-                data-lit={location.pathname === "/wishlist" || undefined}
-                className={
-                  location.pathname === "/wishlist"
-                    ? "bg-brand-500/20 text-brand-200 hover:bg-brand-500/30 hover:text-brand-100"
-                    : "hover:bg-brand-500/15 hover:text-brand-200"
-                }
-              >
-                <Gift className="h-4 w-4" />
-              </Button>
-            )}
-            {/* graveyard: a switch, not a page. From another page it goes to the dashboard.
-                Hidden in safe mode. */}
-            {showGraveyard && (
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => {
-                  if (!onDashboard) {
-                    setGraveyardMode(true);
-                    navigate("/");
-                  } else {
-                    setGraveyardMode(!graveyardMode);
-                  }
-                }}
-                onContextMenu={(e) =>
-                  openMenu(e, [
-                    {
-                      label: t("Hide this button"),
-                      icon: <EyeOff className="h-4 w-4" />,
-                      onClick: () => setGraveyardButton(false),
-                    },
-                    { label: t("Right-click the gear to bring it back"), info: true },
-                  ])
-                }
-                title={
-                  graveyardLit
-                    ? t("Leave the graveyard (right-click to hide)")
-                    : t("Graveyard — show only the creators laid to rest (right-click to hide)")
-                }
-                aria-pressed={graveyardLit}
-                data-lit={graveyardLit || undefined}
-                className={
-                  graveyardLit
-                    ? "bg-brand-500/20 text-brand-200 hover:bg-brand-500/30 hover:text-brand-100"
-                    : "hover:bg-brand-500/15 hover:text-brand-200"
-                }
-              >
-                <GraveyardIcon className="h-4 w-4" />
-              </Button>
-            )}
               {showTopbarHint && <TopbarHint />}
             </div>
           )}
@@ -470,16 +388,6 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
                           }),
                     info: true,
                   },
-                  // the only way to bring back the wishlist button
-                  ...(wishlistButton
-                    ? []
-                    : [
-                        {
-                          label: t("Show the wishlist button"),
-                          icon: <Gift className="h-4 w-4" />,
-                          onClick: () => setWishlistButton(true),
-                        },
-                      ]),
                   ...(historyButton || !backed
                     ? []
                     : [
@@ -487,15 +395,6 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
                           label: t("Show the history button"),
                           icon: <History className="h-4 w-4" />,
                           onClick: () => setHistoryButton(true),
-                        },
-                      ]),
-                  ...(graveyardButton
-                    ? []
-                    : [
-                        {
-                          label: t("Show the graveyard button"),
-                          icon: <GraveyardIcon className="h-4 w-4" />,
-                          onClick: () => setGraveyardButton(true),
                         },
                       ]),
                   // same for the cinema button (only on the dashboard)

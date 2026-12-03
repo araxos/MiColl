@@ -502,10 +502,12 @@ export async function rescanCollection(): Promise<ScanSummary> {
 
 /** Re-index ONE creator — what F5 does from inside a creator page — or with periodId
  *  only that month (F5 on a month page). */
-export async function rescanArtist(artistId: string, periodId?: string): Promise<ScanSummary> {
+export async function rescanArtist(artistId: string, periodId?: string, yearOf?: string): Promise<ScanSummary> {
   return invoke<ScanSummary>("rescan_artist", {
     artistId: Number(artistId),
     periodId: periodId ? Number(periodId) : null,
+    // one year: the year (and platform) of this period
+    yearOf: yearOf ? Number(yearOf) : null,
   });
 }
 
@@ -520,12 +522,18 @@ export async function scanCancel(): Promise<void> {
 }
 
 /** How many files a rescan of this reward / month / creator reads (last known counts). */
-export async function scanFileCount(scope: { artistId?: string; periodId?: string; rewardId?: string }): Promise<number> {
+export async function scanFileCount(scope: {
+  artistId?: string;
+  periodId?: string;
+  rewardId?: string;
+  yearOf?: string;
+}): Promise<number> {
   const n = (v?: string) => (v ? Number(v) : null);
   return invoke<number>("scan_file_count", {
     artistId: n(scope.artistId),
     periodId: n(scope.periodId),
     rewardId: n(scope.rewardId),
+    yearOf: n(scope.yearOf),
   });
 }
 
@@ -598,6 +606,11 @@ export async function setPeriodTier(periodId: string, tier: string | null): Prom
 
 export async function setPeriodSkipped(periodId: string, skipped: boolean): Promise<void> {
   await invoke("set_period_skipped", { periodId: Number(periodId), skipped });
+}
+
+/** Open a year's folder (found through one of its periods) in the file manager. */
+export async function revealYear(periodId: string): Promise<void> {
+  await invoke("reveal_year", { periodId: Number(periodId) });
 }
 
 /** Open a period's (month's) folder in the file manager — works for empty breaks. */
@@ -1964,7 +1977,7 @@ export async function megaUploadMedia(
  * The folder behind a card, for "Copy path": a creator's, a month's, or (no id) the
  * collection's.
  */
-export async function folderPathOf(kind: "artist" | "period" | "collection", id?: string): Promise<string> {
+export async function folderPathOf(kind: "artist" | "period" | "year" | "collection", id?: string): Promise<string> {
   return invoke<string>("folder_path_of", { kind, id: id ? Number(id) : null });
 }
 
@@ -2190,6 +2203,16 @@ export interface FillProgress {
 /** Create a new (empty) reward folder under a period — the "New folder" action. */
 export async function createReward(periodId: string, name: string): Promise<number> {
   return invoke<number>("create_reward", { periodId: Number(periodId), name });
+}
+
+/** A card with its own name ("Videos") in a year of a monthly platform. Returns its period. */
+export async function addNamedCard(
+  artistId: string,
+  platform: string | null,
+  year: number,
+  name: string,
+): Promise<number> {
+  return invoke<number>("add_named_card", { artistId: Number(artistId), platform, year, name });
 }
 
 /** ensurePeriod with the custom style's names. No year = the "Misc" bucket. */

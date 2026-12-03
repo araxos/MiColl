@@ -44,6 +44,8 @@ const SYNCED = [
   "micoll.historyButton",
   "micoll.sidebar",
   "micoll.sidebarText",
+  "micoll.dockWallpapers",
+  "micoll.dockNotes",
   "micoll.cinemaButton",
   "micoll.graveyardButton",
   "micoll.topbarHintSeen",

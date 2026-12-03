@@ -614,6 +614,7 @@ export function NewFolderDialog({
   yearWords = false,
   confirmLabel,
   coverPick = false,
+  maxLength,
 }: {
   onCreate: (name: string, year?: string, cover?: string) => void;
   onClose: () => void;
@@ -633,6 +634,8 @@ export function NewFolderDialog({
   confirmLabel?: string;
   /** Offer an optional cover picture (a missing reward's own preview). */
   coverPick?: boolean;
+  /** The longest name allowed (a counter shows under the field). */
+  maxLength?: number;
 }) {
   const t = useT();
   const [name, setName] = useState(initial);
@@ -673,7 +676,8 @@ export function NewFolderDialog({
         <input
           autoFocus
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          maxLength={maxLength}
+          onChange={(e) => setName(maxLength ? [...e.target.value].slice(0, maxLength).join("") : e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && valid) submit();
             if (e.key === "Escape") onClose();
@@ -681,6 +685,11 @@ export function NewFolderDialog({
           onFocus={(e) => e.target.select()}
           className={inputClass}
         />
+        {maxLength != null && (
+          <p className="mt-1 text-right text-[11px] tabular-nums text-zinc-500">
+            {[...name].length}/{maxLength}
+          </p>
+        )}
         {showYear && (
           <>
             {yearWords ? (

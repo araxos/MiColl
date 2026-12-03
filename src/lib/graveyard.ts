@@ -2,7 +2,7 @@
  * Graveyard: creators you're done with but want to keep.
  * Being in it is saved in the DB (artists.graveyard). Viewing it is a mode that only
  * lives in memory, so a fresh app start always shows the normal dashboard.
- * The top bar button can be hidden with right-click (back via the settings gear menu).
+ * Its entry in the Dock (SideBar) can be hidden with the Dock's gear.
  */
 
 import { useEffect, useState } from "react";

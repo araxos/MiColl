@@ -1239,7 +1239,9 @@ mod tests {
         // 0 = only with MiColl
         n.set_autolock(0).unwrap();
         n.unlock("correct horse", false).unwrap();
-        st.0.lock().unwrap().used = Some(Instant::now() - Duration::from_secs(99_999));
+        // long unused (as far back as the PC has been on)
+        let long = [99_999, 3_600, 61].into_iter().find_map(|s| Instant::now().checked_sub(Duration::from_secs(s)));
+        st.0.lock().unwrap().used = long;
         assert!(!n.expired() && n.status().unlocked);
         assert_eq!(n.status().autolock_min, 0);
     }

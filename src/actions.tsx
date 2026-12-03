@@ -72,6 +72,8 @@ interface ActionsCtx {
   rescanArtist: (artistId: string) => void;
   /** Re-index one month of a creator (F5 on a month page, the month card's Reload). */
   rescanMonth: (artistId: string, monthId: string) => void;
+  /** Re-index one year of a creator's platform, given one of its periods (the year's Reload). */
+  rescanYear: (artistId: string, periodId: string) => void;
   /** Re-read one reward's folder (its Reload). */
   rescanReward: (rewardId: string) => void;
   /**
@@ -454,10 +456,10 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
   };
 
   /** Re-index one creator, or only one month of it. True = the user stopped it. */
-  const reloadArtist = async (artistId: string, monthId?: string): Promise<boolean> => {
+  const reloadArtist = async (artistId: string, monthId?: string, yearOf?: string): Promise<boolean> => {
     if (!backed) return false;
     try {
-      const sum = await api.rescanArtist(artistId, monthId);
+      const sum = await api.rescanArtist(artistId, monthId, yearOf);
       await refresh();
       return !!sum.cancelled;
     } catch (e) {
@@ -593,7 +595,7 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
   /** runScan, but asks first when the scope has many files (counts from the last scan). */
   const scopedScan = async (
     label: string,
-    scope: { artistId?: string; periodId?: string; rewardId?: string },
+    scope: { artistId?: string; periodId?: string; rewardId?: string; yearOf?: string },
     job: () => Promise<boolean | void>,
     canStop = true,
   ) => {
@@ -611,6 +613,8 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
     }
     void scopedScan(t("Rescanning this month…"), { periodId: monthId }, () => reloadArtist(artistId, monthId));
   };
+  const rescanYear = (artistId: string, periodId: string) =>
+    void scopedScan(t("Rescanning this year…"), { yearOf: periodId }, () => reloadArtist(artistId, undefined, periodId));
   const rescanReward = (rewardId: string) =>
     void scopedScan(
       t("Rescanning this reward…"),
@@ -1182,6 +1186,7 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
     rescanArtist: (artistId: string) =>
       void scopedScan(t("Rescanning this creator…"), { artistId }, () => reloadArtist(artistId)),
     rescanMonth,
+    rescanYear,
     rescanReward,
     addRewards,
     importDropped,
@@ -1209,6 +1214,7 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
       reload: fwd("reload"),
       rescanArtist: fwd("rescanArtist"),
       rescanMonth: fwd("rescanMonth"),
+      rescanYear: fwd("rescanYear"),
       rescanReward: fwd("rescanReward"),
       addRewards: fwd("addRewards"),
       importDropped: fwd("importDropped"),

@@ -1110,6 +1110,7 @@ async fn rescan_artist(
     db: State<'_, Db>,
     artist_id: i64,
     period_id: Option<i64>,
+    year_of: Option<i64>,
 ) -> Result<ScanSummary, String> {
     let _work = busy::hold("scanning the library");
     indexer::reset_scan_cancel();
@@ -1123,6 +1124,14 @@ async fn rescan_artist(
             conn.query_row("SELECT folder_path FROM periods WHERE id = ?1 AND artist_id = ?2", [pid, artist_id], |r| r.get(0))
                 .map_err(map_err)?,
         ),
+        None => None,
+    };
+    // one year: the year of this period, on its platform
+    let year_scope = match year_of {
+        Some(pid) => match db::period_scope(&conn, pid).map_err(map_err)? {
+            Some((_, platform, Some(year), _, _)) => Some((platform, year)),
+            _ => return Err("This year wasn't found.".into()),
+        },
         None => None,
     };
     let found = indexer::artist_scan_dir(&conn, artist_id).map_err(map_err)?;
@@ -1145,6 +1154,10 @@ async fn rescan_artist(
     if let Some(key) = &period_key {
         plan.retain(|r| &indexer::period_key(&r.artist, r.platform.as_deref(), r.year, r.month, r.number) == key);
     }
+    if let Some((platform, year)) = &year_scope {
+        let same = |p: Option<&str>| p.map(str::to_lowercase) == platform.as_deref().map(str::to_lowercase);
+        plan.retain(|r| r.artist.eq_ignore_ascii_case(&name) && r.year == Some(*year) && same(r.platform.as_deref()));
+    }
     if indexer::scan_cancelled() {
         return Ok(ScanSummary { cancelled: true, ..ScanSummary::default() });
     }
@@ -1165,8 +1178,28 @@ fn rescan_reward(db: State<Db>, reward_id: i64) -> Result<(), String> {
 /// How many files a rescan reads (from the counts saved last time): one reward, one
 /// month or one creator. The window warns above a few hundred.
 #[tauri::command]
-fn scan_file_count(db: State<Db>, artist_id: Option<i64>, period_id: Option<i64>, reward_id: Option<i64>) -> Result<i64, String> {
+fn scan_file_count(
+    db: State<Db>,
+    artist_id: Option<i64>,
+    period_id: Option<i64>,
+    reward_id: Option<i64>,
+    year_of: Option<i64>,
+) -> Result<i64, String> {
     let conn = db.conn();
+    // a year: every period of the same creator, platform and year as this one
+    if let Some(p) = year_of {
+        return conn
+            .query_row(
+                "SELECT COALESCE(SUM(r.image_count), 0) FROM rewards r
+                   JOIN periods p ON p.id = r.period_id
+                   JOIN periods o ON o.id = ?1
+                  WHERE p.artist_id = o.artist_id AND p.year = o.year
+                    AND COALESCE(p.platform, '') = COALESCE(o.platform, '')",
+                [p],
+                |r| r.get(0),
+            )
+            .map_err(map_err);
+    }
     let (sql, id) = match (reward_id, period_id, artist_id) {
         (Some(r), _, _) => ("SELECT COALESCE(SUM(image_count), 0) FROM rewards WHERE id = ?1", r),
         (_, Some(p), _) => ("SELECT COALESCE(SUM(image_count), 0) FROM rewards WHERE period_id = ?1", p),
@@ -1341,10 +1374,14 @@ fn managed_month_dir(
         // numbered drop: "#51" (same as organize writes)
         p = p.join(indexer::fmt_number_label(n));
     } else if let Some(y) = year {
-        // the custom style's folders have its names
-        let custom = db::custom_artist(conn, artist, platform).ok().flatten();
+        // the custom style's folders have its names, a monthly one's named cards too
+        let style = db::artist_style(conn, artist, platform).ok().flatten();
         let named = |m: i64| {
-            let name = custom.and_then(|id| db::custom_name(conn, id, platform, y, m).ok().flatten());
+            let id = style
+                .as_ref()
+                .filter(|(_, s)| s == "custom" || s == "monthly" && m != 0)
+                .map(|(id, _)| *id);
+            let name = id.and_then(|id| db::custom_name(conn, id, platform, y, m).ok().flatten());
             name.map(|n| organize::sanitize(&n))
         };
         p = p.join(named(0).unwrap_or_else(|| y.to_string()));
@@ -1370,7 +1407,100 @@ fn period_month_dir(conn: &rusqlite::Connection, period_id: i64) -> Option<std::
         }
     }
     let (artist, platform, year, month, number) = db::period_scope(conn, period_id).ok().flatten()?;
+    // an empty named card: its folder next to the year's others
+    if let Some(dir) = named_card_dir(conn, &artist, platform.as_deref(), year, month) {
+        return Some(dir);
+    }
     managed_month_dir(conn, &artist, platform.as_deref(), year, month, number)
+}
+
+/// Where a named card of a monthly platform ("Videos") has its folder:
+/// <creator>\<platform>\<year>\<name>, wherever the creator's files are.
+fn named_card_dir(
+    conn: &rusqlite::Connection,
+    artist: &str,
+    platform: Option<&str>,
+    year: Option<i64>,
+    month: Option<i64>,
+) -> Option<std::path::PathBuf> {
+    let (y, m) = (year?, month?);
+    let id = db::named_cards_artist(conn, artist, platform).ok().flatten()?;
+    let name = db::custom_name(conn, id, platform, y, m).ok().flatten()?;
+    let dir = artist_dir_on_disk(conn, id, artist)?;
+    Some(
+        dir.join(organize::sanitize(platform.unwrap_or("Unsorted")))
+            .join(y.to_string())
+            .join(organize::sanitize(&name)),
+    )
+}
+
+/// The longest name a named card can have (it has to fit on the card).
+const NAMED_CARD_MAX: usize = 15;
+
+fn check_card_name(word: &str) -> Result<(), String> {
+    if word.chars().count() > NAMED_CARD_MAX {
+        return Err(format!("A card name can be at most {NAMED_CARD_MAX} characters."));
+    }
+    Ok(())
+}
+
+/// Make a named card in a year of a monthly platform ("Videos" beside the months).
+/// It works like a month: rewards are moved into it, its folder is the name.
+#[tauri::command]
+fn add_named_card(
+    app: AppHandle,
+    db: State<Db>,
+    artist_id: i64,
+    platform: Option<String>,
+    year: i64,
+    name: String,
+) -> Result<i64, String> {
+    let conn = db.conn();
+    let plat = platform.as_deref();
+    let Some(word) = indexer::custom_word(Some(&name)) else {
+        return Err("Enter a name (not “Misc”).".into());
+    };
+    // a rescan would read these as a month or a year
+    if db::real_month(&word).is_some() || db::real_year(&word).is_some() {
+        return Err(format!("“{word}” looks like a date, pick another name."));
+    }
+    check_card_name(&word)?;
+    if db::real_year(&year.to_string()).is_none() {
+        return Err("Named cards go in a real year.".into());
+    }
+    let (artist, _) = db::artist_info(&conn, artist_id).map_err(map_err)?.ok_or("Creator not found.")?;
+    if db::named_cards_artist(&conn, &artist, plat).map_err(map_err)?.is_none() {
+        return Err("Named cards are for monthly platforms.".into());
+    }
+    // a name without its card (left from before) is simply used again
+    if let Some(m) = db::custom_month_known(&conn, artist_id, plat, year, &word).map_err(map_err)? {
+        let key = indexer::period_key(&artist, plat, Some(year), Some(m), None);
+        if db::period_id_by_key(&conn, &key).map_err(map_err)?.is_some() {
+            return Err(format!("“{word}” already exists."));
+        }
+    }
+    let m = db::custom_month(&conn, artist_id, plat, year, &word).map_err(map_err)?;
+    let id = ensure_period_in(&conn, artist_id, plat, Some(year), Some(m), None)?;
+    if let Some(dir) = named_card_dir(&conn, &artist, plat, Some(year), Some(m)) {
+        if std::fs::create_dir_all(&dir).is_ok() {
+            allow_asset_dir(&app, &dir.to_string_lossy());
+        }
+    }
+    db::checkpoint(&conn);
+    Ok(id)
+}
+
+/// A named card of a monthly platform: its creator, platform, year, number and folder.
+type NamedCard = (i64, Option<String>, i64, i64, Option<std::path::PathBuf>);
+
+/// The named card behind a period, if it is one.
+fn named_card_of(conn: &rusqlite::Connection, period_id: i64) -> Option<NamedCard> {
+    let (artist, platform, year, month, _) = db::period_scope(conn, period_id).ok().flatten()?;
+    let (y, m) = (year?, month.filter(|m| *m >= 13)?);
+    let id = db::named_cards_artist(conn, &artist, platform.as_deref()).ok().flatten()?;
+    db::custom_name(conn, id, platform.as_deref(), y, m).ok().flatten()?;
+    let dir = named_card_dir(conn, &artist, platform.as_deref(), year, month);
+    Some((id, platform, y, m, dir))
 }
 
 const SKIP_NOTE: &str = "This month was skipped by the artist (a break — no release).\n";
@@ -2881,6 +3011,10 @@ fn rename_custom_period(
         return Err(format!("“{new}” looks like a date, pick another name."));
     }
     let (artist, _) = db::artist_info(&conn, artist_id).map_err(map_err)?.ok_or("Creator not found.")?;
+    // a monthly platform's named card has to fit on the card
+    if month.is_some() && db::named_cards_artist(&conn, &artist, plat).map_err(map_err)?.is_some() {
+        check_card_name(&new)?;
+    }
     let year_dir = db::custom_name(&conn, artist_id, plat, year, 0)
         .map_err(map_err)?
         .unwrap_or_else(|| year.to_string());
@@ -3469,6 +3603,27 @@ fn reveal_period(db: State<Db>, period_id: i64) -> Result<(), String> {
     open_dir(&dir)
 }
 
+/// The year folder a period is in (the period's own folder for the year's own rewards).
+fn year_dir_of(conn: &rusqlite::Connection, period_id: i64) -> Option<std::path::PathBuf> {
+    let (_, _, year, month, _) = db::period_scope(conn, period_id).ok().flatten()?;
+    year?;
+    let dir = period_month_dir(conn, period_id)?;
+    if month.is_some() {
+        dir.parent().map(|p| p.to_path_buf())
+    } else {
+        Some(dir)
+    }
+}
+
+/// Open a year's folder (found through one of its periods) in the file manager.
+#[tauri::command]
+fn reveal_year(db: State<Db>, period_id: i64) -> Result<(), String> {
+    let conn = db.conn();
+    let dir = year_dir_of(&conn, period_id).ok_or_else(|| "Couldn't locate this year's folder.".to_string())?;
+    drop(conn);
+    open_dir(&dir)
+}
+
 /// The folder that is this period's own: a month, a year or a drop. A period without a
 /// date has none, its rebuilt path is the platform's folder (or for no platform the
 /// creator's), which holds everything else too.
@@ -3495,6 +3650,17 @@ async fn delete_period(db: State<'_, Db>, period_id: i64, also_files: bool) -> R
     let mut snap = history::Snapshot::default();
     snap.add(&conn, "periods", &format!("id = {period_id}"), &[]);
     snap_rewards(&conn, &mut snap, &format!("SELECT id FROM rewards WHERE period_id = {period_id}"));
+    // a named card's name goes with it (and comes back on undo)
+    let card = named_card_of(&conn, period_id);
+    if let Some((id, platform, y, m, _)) = &card {
+        let scope = platform.clone().unwrap_or_else(|| "Unsorted".into());
+        snap.add(
+            &conn,
+            "custom_names",
+            "artist_id = ?1 AND platform = ?2 AND year = ?3 AND month = ?4",
+            &[id as &dyn rusqlite::ToSql, &scope, y, m],
+        );
+    }
     let log_period = |conn: &rusqlite::Connection, items: Vec<history::Item>, files: history::Files, snap: Option<history::Snapshot>| {
         let items = if items.is_empty() {
             vec![history::Item::named(h_place.clone().unwrap_or_default())]
@@ -3544,6 +3710,13 @@ async fn delete_period(db: State<'_, Db>, period_id: i64, also_files: bool) -> R
         }
     }
     db::delete_period(&conn, period_id).map_err(map_err)?;
+    if let Some((id, platform, y, m, dir)) = card {
+        db::remove_custom_name(&conn, id, platform.as_deref(), y, m).map_err(map_err)?;
+        // its folder only when nothing is left in it (remove_dir leaves a full one)
+        if let Some(dir) = dir.filter(|_| also_files) {
+            let _ = std::fs::remove_dir(&dir);
+        }
+    }
     snap.trashed = journal.take();
     log_period(&conn, h_items, files, Some(snap));
     Ok(())
@@ -5831,6 +6004,7 @@ fn folder_path_of(db: State<Db>, kind: String, id: Option<i64>) -> Result<String
             artist_dir_on_disk(&conn, id, &name)
         }
         ("period", Some(id)) => period_month_dir(&conn, id),
+        ("year", Some(id)) => year_dir_of(&conn, id),
         _ => match db::get_setting(&conn, "collection_root").map_err(map_err)?.filter(|s| !s.trim().is_empty()) {
             Some(root) => {
                 let inner = std::path::Path::new(&root).join("MiColl");
@@ -13689,6 +13863,8 @@ pub fn run() {
             ensure_period,
             ensure_custom_period,
             rename_custom_period,
+            add_named_card,
+            reveal_year,
             move_rewards,
             move_images,
             merge_rewards,

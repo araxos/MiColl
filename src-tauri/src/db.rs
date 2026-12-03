@@ -1272,11 +1272,31 @@ pub fn period_custom_label(conn: &Connection, period_id: i64) -> rusqlite::Resul
 }
 
 /// The creator's id if this platform uses the custom style.
+#[cfg(test)]
 pub fn custom_artist(
     conn: &Connection,
     artist: &str,
     platform: Option<&str>,
 ) -> rusqlite::Result<Option<i64>> {
+    Ok(artist_style(conn, artist, platform)?.filter(|(_, style)| style == "custom").map(|(id, _)| id))
+}
+
+/// The creator's id if this platform is monthly: its years can have named cards
+/// ("Videos") beside the months.
+pub fn named_cards_artist(
+    conn: &Connection,
+    artist: &str,
+    platform: Option<&str>,
+) -> rusqlite::Result<Option<i64>> {
+    Ok(artist_style(conn, artist, platform)?.filter(|(_, style)| style == "monthly").map(|(id, _)| id))
+}
+
+/// A creator's id and the release style of one of their platforms.
+pub fn artist_style(
+    conn: &Connection,
+    artist: &str,
+    platform: Option<&str>,
+) -> rusqlite::Result<Option<(i64, String)>> {
     conn.query_row(
         "SELECT a.id,
                 COALESCE(
@@ -1292,7 +1312,21 @@ pub fn custom_artist(
         |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
     )
     .optional()
-    .map(|row| row.filter(|(_, style)| style == "custom").map(|(id, _)| id))
+}
+
+/// Forget a named card's name (the card itself is deleted by the caller).
+pub fn remove_custom_name(
+    conn: &Connection,
+    artist_id: i64,
+    platform: Option<&str>,
+    year: i64,
+    month: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM custom_names WHERE artist_id = ?1 AND platform = ?2 AND year = ?3 AND month = ?4",
+        params![artist_id, custom_scope(platform), year, month],
+    )?;
+    Ok(())
 }
 
 /// Save a dragged order: the years (year None), or the cards of a year.
@@ -3126,12 +3160,30 @@ pub fn reward_folder(conn: &Connection, reward_id: i64) -> rusqlite::Result<Opti
 /// The creator card itself is NEVER removed here: that used to throw away
 /// aliases, links, notes, tags etc. An empty card is fine, deleting a creator
 /// is done on purpose from the card.
+/// A named card of a monthly platform ("Videos") stays empty too: the user made it
+/// and deletes it on purpose.
 fn prune(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
         "DELETE FROM periods
          WHERE id NOT IN (SELECT DISTINCT period_id FROM rewards)
            AND skipped = 0
-           AND artist_id NOT IN (SELECT id FROM artists WHERE manual = 1)",
+           AND artist_id NOT IN (SELECT id FROM artists WHERE manual = 1)
+           AND NOT (
+               month >= 13 AND year >= 1000
+               AND EXISTS (SELECT 1 FROM custom_names c
+                            WHERE c.artist_id = periods.artist_id
+                              AND c.platform = COALESCE(periods.platform, 'Unsorted')
+                              AND c.year = periods.year AND c.month = periods.month)
+               AND (SELECT COALESCE(
+                        pnd.release_style,
+                        CASE WHEN pnd.no_dates = 1 THEN 'none' END,
+                        a.release_style,
+                        CASE WHEN a.no_dates = 1 THEN 'none' ELSE 'monthly' END)
+                      FROM artists a
+                      LEFT JOIN platform_no_dates pnd
+                             ON pnd.artist_id = a.id AND pnd.platform = COALESCE(periods.platform, 'Unsorted')
+                     WHERE a.id = periods.artist_id) = 'monthly'
+           )",
         [],
     )?;
     Ok(())
