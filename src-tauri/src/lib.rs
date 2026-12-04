@@ -1564,6 +1564,57 @@ fn add_custom_break(
     add_break(&app, &conn, artist_id, plat, Some(y), Some(m))
 }
 
+/// What a break over several months did: how many months became a break, and the
+/// months left out because rewards are already in them.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BreakRange {
+    added: u32,
+    taken: Vec<String>,
+}
+
+/// The longest break made in one go (10 years), so a typo in a year can't make hundreds.
+const MAX_BREAK_MONTHS: i64 = 120;
+
+/// Make every month from one to another (both included) a break, like add_skipped_period
+/// for each. A month that already has rewards stays as it is and is named in `taken`.
+#[tauri::command]
+fn add_break_range(
+    app: AppHandle,
+    db: State<Db>,
+    artist_id: i64,
+    platform: Option<String>,
+    from_year: i64,
+    from_month: i64,
+    to_year: i64,
+    to_month: i64,
+) -> Result<BreakRange, String> {
+    let valid = |y: i64, m: i64| (1000..=9999).contains(&y) && (1..=12).contains(&m);
+    if !valid(from_year, from_month) || !valid(to_year, to_month) {
+        return Err("Pick a year and a month for the start and the end.".into());
+    }
+    let (from, to) = (from_year * 12 + from_month - 1, to_year * 12 + to_month - 1);
+    if to < from {
+        return Err("The end of the break is before its start.".into());
+    }
+    if to - from + 1 > MAX_BREAK_MONTHS {
+        return Err(format!("A break can be at most {MAX_BREAK_MONTHS} months long."));
+    }
+    let conn = db.conn();
+    let plat = platform.as_deref();
+    let mut out = BreakRange { added: 0, taken: Vec::new() };
+    for at in from..=to {
+        let (y, m) = (at / 12, at % 12 + 1);
+        if db::month_has_rewards(&conn, artist_id, plat, y, m).map_err(map_err)? {
+            out.taken.push(indexer::fmt_label(y, Some(m)));
+            continue;
+        }
+        add_break(&app, &conn, artist_id, plat, Some(y), Some(m))?;
+        out.added += 1;
+    }
+    Ok(out)
+}
+
 fn add_break(
     app: &AppHandle,
     conn: &rusqlite::Connection,
@@ -14118,6 +14169,7 @@ pub fn run() {
             set_period_span,
             set_period_skipped,
             add_skipped_period,
+            add_break_range,
             add_custom_break,
             reorder_custom,
             reveal_period,

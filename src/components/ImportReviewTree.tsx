@@ -555,11 +555,19 @@ export function ImportReviewTree({
       const n = row.det.number ?? 0;
       nextNum.set(k, Math.max(nextNum.get(k) ?? 0, n));
     }
+    // dropped on a month (its card or its page): that month stays, a date in the names
+    // doesn't move it elsewhere. Dropped on a year or a creator, the names still decide.
+    const pinned = defaultYear != null && defaultMonth != null;
     for (const row of list) {
       const s = styleOf.get(normName(row.creator)) ?? "monthly";
       if (s === "monthly") {
-        row.year = row.det.year != null ? String(row.det.year) : defaultYear != null ? String(defaultYear) : "";
-        row.month = row.det.month != null ? String(row.det.month) : defaultMonth != null ? String(defaultMonth) : "";
+        if (pinned) {
+          row.year = String(defaultYear);
+          row.month = String(defaultMonth);
+        } else {
+          row.year = row.det.year != null ? String(row.det.year) : defaultYear != null ? String(defaultYear) : "";
+          row.month = row.det.month != null ? String(row.det.month) : defaultMonth != null ? String(defaultMonth) : "";
+        }
         row.num = "";
       } else if (s === "numbered") {
         let n = row.det.number ?? defaultNumber ?? null;

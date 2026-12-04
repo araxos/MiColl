@@ -11,7 +11,8 @@ import { RewardGrid } from "@/components/RewardGrid";
 import { CardShapeButton } from "@/components/CardShapeButton";
 import { ThemeCheck } from "@/components/ThemeCheck";
 import { NewFolderDialog } from "@/components/MovePicker";
-import { ThemedSelect } from "@/components/ThemedSelect";
+import { BreakCard } from "@/components/BreakCard";
+import { BreakPickFields, breakPickBounds, breakPickNow, monthIndex, type BreakPick } from "@/components/BreakPick";
 import { ArtistSidebar } from "@/components/ArtistSidebar";
 import { ArtistLinks } from "@/components/ArtistLinks";
 import { ImageViewer, type CoverTargets, type ViewerItem } from "@/components/ImageViewer";
@@ -24,7 +25,7 @@ import { PlatformHangTabs } from "@/components/PlatformHangTabs";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { cn } from "@/lib/utils";
-import { useMonthsShort, useT, useTf, useTp } from "@/lib/i18n";
+import { useT, useTf, useTp } from "@/lib/i18n";
 import { isTauri } from "@/lib/tauri";
 import { useAccent, type AccentKey } from "@/lib/theme";
 import { useDialogTheme } from "@/lib/dialogTheme";
@@ -57,7 +58,6 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
   const { artistId = "" } = useParams();
   const navigate = useNavigate();
   const t = useT();
-  const months = useMonthsShort();
   const tf = useTf();
   const tp = useTp();
   const upNavigate = useUpNavigate();
@@ -199,8 +199,7 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
   const [newPlatform, setNewPlatform] = useState<string | null>(null);
   const monthGrid = useCardSize("micoll.monthSize", 180);
   const [skipPickerOpen, setSkipPickerOpen] = useState(false);
-  const [skipYear, setSkipYear] = useState(String(new Date().getFullYear()));
-  const [skipMonth, setSkipMonth] = useState(String(new Date().getMonth() + 1));
+  const [skipPick, setSkipPick] = useState<BreakPick>(breakPickNow);
   const [skipYearName, setSkipYearName] = useState("");
   const [skipMonthName, setSkipMonthName] = useState("");
   // the virtual "Fav. Wallpaper" folder opens in the viewer
@@ -282,7 +281,21 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
       await api.addCustomBreak(artist.id, plat, skipYearName.trim(), skipMonthName.trim());
       setSkipMonthName("");
     } else {
-      await api.addSkippedPeriod(artist.id, plat, Number(skipYear) || null, Number(skipMonth) || null);
+      // one month or a period: months that already have rewards stay as they are
+      const bounds = breakPickBounds(skipPick);
+      if (!bounds) return;
+      try {
+        const res = await api.addBreakRange(artist.id, plat, bounds.from, bounds.to);
+        if (res.taken.length) {
+          showToast({
+            tone: "warn",
+            title: t("Some months already have rewards"),
+            detail: tf("They stay as they are: {months}", { months: res.taken.join(", ") }),
+          });
+        }
+      } catch (e) {
+        showToast({ tone: "error", title: t("Couldn’t add the break"), detail: `${e}` });
+      }
     }
     await refresh();
   };
@@ -437,6 +450,19 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
       return custom ? byPlace(a[1][0]?.yearPos, a[0], b[1][0]?.yearPos, b[0]) : b[0] - a[0];
     });
   }, [visibleMonths, platform?.releaseStyle]);
+
+  // the platform's breaks by month, so breaks in a row (also over the turn of a year)
+  // show as one card. Only real calendar months (monthly style).
+  const breakIndex = useMemo(() => {
+    const monthly = (platform?.releaseStyle ?? (platform?.noDates ? "none" : "monthly")) === "monthly";
+    if (!platform || !monthly) return undefined;
+    const map = new Map<number, Month>();
+    for (const m of platform.months) {
+      if (m.skipped && m.number == null && m.year != null && m.year >= 1000 && m.month != null && m.month <= 12)
+        map.set(monthIndex(m.year, m.month), m);
+    }
+    return map;
+  }, [platform]);
 
   // custom style: drag a year by its heading (not while a search hides some of them)
   const placeYears = useDragReorder(
@@ -1328,7 +1354,9 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
                       )}
                     >
                       <p className="mb-2 text-xs text-zinc-400">
-                        {tf("Mark a skipped month on {platform}.", { platform: platform.name })}
+                        {custom
+                          ? tf("Mark a skipped month on {platform}.", { platform: platform.name })
+                          : tf("Mark a break on {platform}: one month or a whole period.", { platform: platform.name })}
                       </p>
                       {custom ? (
                         <div className="space-y-2">
@@ -1358,31 +1386,15 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
                           />
                         </div>
                       ) : (
-                      <div className="flex items-center gap-2">
-                        <input
-                          value={skipYear}
-                          onChange={(e) => setSkipYear(e.target.value.replace(/[^0-9]/g, ""))}
-                          placeholder={t("Year")}
-                          className={cn(
-                            "h-8 w-16 px-2 text-xs text-zinc-100 outline-none placeholder:text-zinc-500",
-                            field,
-                          )}
-                        />
-                        {/* not a native <select>: Windows draws its list grey */}
-                        <ThemedSelect
-                          value={skipMonth}
-                          onChange={setSkipMonth}
-                          options={months.map((mn, idx) => ({ value: String(idx + 1), label: mn }))}
-                          className={cn("h-8 min-w-0 flex-1 px-2 text-xs text-zinc-100", field)}
-                          minWidth={120}
-                        />
-                      </div>
+                        <BreakPickFields value={skipPick} onChange={setSkipPick} />
                       )}
                       <Button
                         variant="primary"
                         size="sm"
                         className="mt-3 w-full"
-                        disabled={custom && (!skipYearName.trim() || !skipMonthName.trim())}
+                        disabled={
+                          custom ? !skipYearName.trim() || !skipMonthName.trim() : !breakPickBounds(skipPick)
+                        }
                         onClick={() => void addBreak()}
                       >
                         <Coffee className="h-4 w-4" />
@@ -1646,6 +1658,7 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
                   }}
                   verified={yearVerified}
                   monthPeriods={monthPeriods}
+                  breaks={breakIndex}
                   yearRewards={yearRewards}
                   // collab-only months have no DB row, never send their ids to
                   // delete_period
@@ -1854,6 +1867,7 @@ function YearSection({
   onSdChanged,
   verified,
   monthPeriods,
+  breaks,
   yearRewards,
   periodIds,
   hasContent,
@@ -1886,6 +1900,8 @@ function YearSection({
   onSdChanged: () => void;
   verified: boolean;
   monthPeriods: Month[];
+  /** Monthly style: all breaks of the platform by month, to join breaks in a row. */
+  breaks?: Map<number, Month>;
   yearRewards: { reward: Reward; monthId: string }[];
   /** All period ids of this year (for "delete year"). */
   periodIds: string[];
@@ -1945,6 +1961,37 @@ function YearSection({
     });
   };
   const hasInline = yearRewards.length > 0;
+  // the cards: months, and breaks — months in a row that are all a break are one card.
+  // run = the whole break (it can go on in the year before or after)
+  const tiles = useMemo(() => {
+    type Tile = { month: Month } | { shown: Month[]; run: Month[] };
+    const out: Tile[] = [];
+    const done = new Set<string>();
+    for (const m of monthPeriods) {
+      if (done.has(m.id)) continue;
+      if (!m.skipped) {
+        out.push({ month: m });
+        continue;
+      }
+      const at = m.year != null && m.month != null ? monthIndex(m.year, m.month) : null;
+      if (!breaks || at == null || breaks.get(at)?.id !== m.id) {
+        out.push({ shown: [m], run: [m] });
+        continue;
+      }
+      let lo = at;
+      let hi = at;
+      while (breaks.has(lo - 1)) lo--;
+      while (breaks.has(hi + 1)) hi++;
+      const run: Month[] = [];
+      for (let i = lo; i <= hi; i++) run.push(breaks.get(i)!);
+      // only this year's part, and only months this year shows (a search can hide some)
+      const here = new Set(monthPeriods.map((p) => p.id));
+      const shown = run.filter((r) => r.year === m.year && here.has(r.id));
+      for (const s of shown) done.add(s.id);
+      out.push({ shown, run });
+    }
+    return out;
+  }, [monthPeriods, breaks]);
   // custom cards aren't months, so they aren't counted as such (nor the named ones)
   const realMonths = monthPeriods.filter((m) => !isNamedCard(m)).length;
   const subtitle =
@@ -2264,12 +2311,26 @@ function YearSection({
                 }}
                 className="grid"
               >
-                {monthPeriods.map((m) => (
+                {tiles.map((tile) => {
+                  const m = "month" in tile ? tile.month : tile.shown[0];
+                  // a break is always slim, also over several months
+                  const card =
+                    "month" in tile ? null : (
+                      <BreakCard
+                        shown={tile.shown}
+                        run={tile.run}
+                        calendar={!!breaks && !isNamedCard(m)}
+                        platform={platform === "Unsorted" ? null : platform}
+                        label={custom ? m.label : undefined}
+                        onRename={custom ? renameMonth : undefined}
+                      />
+                    );
+                  return (
                   <TileGate
                     key={m.id}
                     // single-cell grid stretches the card to fill the cell
                     className="grid"
-                    style={{ gridColumn: m.skipped ? "span 1" : "span 2" }}
+                    style={{ gridColumn: "month" in tile ? "span 2" : "span 1" }}
                   >
                     {canDrag ? (
                       <div
@@ -2281,7 +2342,7 @@ function YearSection({
                           placeMonths.dragId === String(m.month) && "cursor-grabbing opacity-40",
                         )}
                       >
-                        <MonthCard month={m} onOpen={onOpenMonth} hideYear onRename={renameMonth} />
+                        {card ?? <MonthCard month={m} onOpen={onOpenMonth} hideYear onRename={renameMonth} />}
                         {placeMonths.dropAt?.id === String(m.month) && (
                           <span
                             className={cn(
@@ -2292,15 +2353,18 @@ function YearSection({
                         )}
                       </div>
                     ) : (
-                      <MonthCard
-                        month={m}
-                        onOpen={onOpenMonth}
-                        hideYear
-                        onRename={custom || (namedCards && isNamedCard(m)) ? renameMonth : undefined}
-                      />
+                      card ?? (
+                        <MonthCard
+                          month={m}
+                          onOpen={onOpenMonth}
+                          hideYear
+                          onRename={custom || (namedCards && isNamedCard(m)) ? renameMonth : undefined}
+                        />
+                      )
                     )}
                   </TileGate>
-                ))}
+                  );
+                })}
               </div>
             )}
             {hasInline && (

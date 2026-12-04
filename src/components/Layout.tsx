@@ -17,6 +17,8 @@ import { isTauri } from "@/lib/tauri";
 import { useAccent } from "@/lib/theme";
 import { toggleSfwMode, getHomeDblToggle } from "@/lib/contentMode";
 import { useT, useTf, useTp } from "@/lib/i18n";
+import { useSearchHotkey } from "@/lib/searchHotkey";
+import { comboLabel } from "@/lib/contentMode";
 import { useSafeMode } from "@/lib/safeMode";
 import { useMinimal, toggleMinimal } from "@/lib/minimal";
 import { useCinemaButton, setCinemaButton } from "@/lib/cinemaButton";
@@ -91,6 +93,7 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
   const accent = useAccent();
   const t = useT();
   const tf = useTf();
+  const searchKey = useSearchHotkey();
   const tp = useTp();
   const safe = useSafeMode();
   // downloads waiting in the inbox folder (Settings → Library → Inbox)
@@ -271,7 +274,7 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
             variant="ghost"
             size="icon"
             onClick={() => window.dispatchEvent(new CustomEvent("micoll:search"))}
-            title={t("Global search — find any creator or reward (Ctrl+K)")}
+            title={tf("Global search — find any creator or reward ({key})", { key: comboLabel(searchKey) })}
             className="ruby-keep-icon text-brand-300 hover:bg-brand-500/15 hover:text-brand-200"
           >
             <GlobeSearchIcon className="h-4 w-4" />

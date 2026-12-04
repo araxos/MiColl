@@ -2010,6 +2010,28 @@ pub fn upsert_skipped_period(
     )
 }
 
+/// Does a calendar month of a creator's platform already hold rewards? Also when a
+/// folder for several months ("03–05") covers it. Such a month can't become a break.
+pub fn month_has_rewards(
+    conn: &Connection,
+    artist_id: i64,
+    platform: Option<&str>,
+    year: i64,
+    month: i64,
+) -> rusqlite::Result<bool> {
+    let at = year * 12 + month;
+    conn.query_row(
+        "SELECT EXISTS(
+           SELECT 1 FROM periods p JOIN rewards r ON r.period_id = p.id
+           WHERE p.artist_id = ?1 AND p.platform IS ?2 AND p.number IS NULL
+             AND p.year IS NOT NULL AND p.month BETWEEN 1 AND 12
+             AND p.year * 12 + p.month <= ?3
+             AND p.year * 12 + p.month + MAX(p.span, 1) - 1 >= ?3)",
+        params![artist_id, platform, at],
+        |r| r.get(0),
+    )
+}
+
 /* ---- per-period verification (driven by applied templates) ----------- */
 
 /// Clear verified on one period.
@@ -4085,6 +4107,45 @@ mod tests {
         set_artist_preview(&conn, id, "").unwrap();
         assert_eq!(artist_cover_history(&conn, id).unwrap(), vec![pic(3), pic(5), pic(4)]);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A month with rewards (or inside a folder for several months) is taken, an empty
+    /// one or another platform's isn't.
+    #[test]
+    fn a_month_with_rewards_is_taken_for_a_break() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.execute("INSERT INTO artists(name) VALUES('A')", []).unwrap();
+        let aid = conn.last_insert_rowid();
+        let period = |platform: Option<&str>, y: i64, m: i64, span: i64, key: &str| -> i64 {
+            conn.execute(
+                "INSERT INTO periods(artist_id, platform, year, month, span, label, folder_path) VALUES(?1, ?2, ?3, ?4, ?5, 'm', ?6)",
+                params![aid, platform, y, m, span, key],
+            )
+            .unwrap();
+            conn.last_insert_rowid()
+        };
+        let reward = |pid: i64, key: &str| {
+            conn.execute(
+                "INSERT INTO rewards(period_id, title, folder_path) VALUES(?1, 'r', ?2)",
+                params![pid, key],
+            )
+            .unwrap();
+        };
+        let march = period(Some("P"), 2021, 3, 1, "a");
+        reward(march, "r1");
+        period(Some("P"), 2021, 4, 1, "b"); // empty
+        let summer = period(Some("P"), 2021, 6, 3, "c"); // 06–08
+        reward(summer, "r2");
+        let other = period(Some("Q"), 2021, 5, 1, "d");
+        reward(other, "r3");
+        let taken = |m: i64| month_has_rewards(&conn, aid, Some("P"), 2021, m).unwrap();
+        assert!(taken(3));
+        assert!(!taken(4));
+        assert!(!taken(5));
+        assert!(taken(7) && taken(8));
+        assert!(!taken(9));
+        assert!(!month_has_rewards(&conn, aid, None, 2021, 3).unwrap());
     }
 
     /// Old tier lists (plain names) get the platforms their rewards are on, once.

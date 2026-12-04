@@ -17,6 +17,7 @@ import { SakuraBlossomIcon } from "@/lib/classIcons";
 import { openDuplicates } from "@/lib/duplicates";
 import { RubyCheckMark, RubyEmbers } from "@/components/RubyCardFrame";
 import { MonthMosaic } from "@/components/MonthMosaic";
+import { BreakCard } from "@/components/BreakCard";
 import { Cover } from "@/components/Cover";
 import { ProgressRing } from "@/components/ui/ProgressRing";
 import { useActions } from "@/actions";
@@ -731,49 +732,18 @@ function MonthCardBase({
   // sizing: the card fills its grid cell (h-full) and the cover takes the rest (grow),
   // so all cards in a row are the same size even with different footers
 
-  // break: a slim grey "Break" card, half width (see ArtistPage), full row height.
-  // The cup takes the theme color. No verified check.
+  // break: nothing to open, a click shows its menu (BreakCard; the creator page draws
+  // breaks itself, so a run of them can be one card)
   if (skipped) {
-    const cupColor = cyber
-      ? "text-[#fcee0a]"
-      : sakura
-        ? "text-pink-300"
-        : irid
-          ? "text-violet-200"
-          : "text-brand-300";
-    const cupGlow = cyber
-      ? "drop-shadow-[0_0_7px_rgba(252,238,10,0.8)]"
-      : sakura
-        ? "drop-shadow-[0_0_6px_rgba(244,114,182,0.55)]"
-        : irid
-          ? "drop-shadow-[0_0_7px_rgba(196,181,253,0.7)]"
-          : "";
-    // iridescent: slow hue shimmer on the cup
-    const cupStyle = irid ? { animation: "micoll-iri-mark 6s ease-in-out infinite" } : undefined;
     return (
-      <motion.button
-        whileHover={{ y: -3 }}
-        whileTap={{ scale: 0.98 }}
-        transition={{ type: "spring", stiffness: 400, damping: 28 }}
-        onClick={onOpen}
-        data-kbd-tile
-        onContextMenu={onContextMenu}
-        data-drop-year={month.year ?? undefined}
-        data-drop-month={month.month ?? undefined}
-        className="group relative flex h-full flex-col overflow-hidden rounded-xl border border-dashed border-zinc-700 bg-zinc-900/60 text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-      >
-        <div className="relative flex min-h-[6rem] flex-1 items-center justify-center bg-[repeating-linear-gradient(135deg,theme(colors.zinc.800/.5)_0_10px,transparent_10px_20px)] px-2">
-          <div className="flex flex-col items-center gap-1.5">
-            <Coffee className={cn("h-8 w-8", cupColor, cupGlow)} style={cupStyle} />
-            <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">
-              {t("Break")}
-            </span>
-          </div>
-        </div>
-        <div className="px-2 py-2 text-center">
-          <div className="truncate text-sm font-semibold text-zinc-300">{label}</div>
-        </div>
-      </motion.button>
+      <BreakCard
+        shown={[month]}
+        run={[month]}
+        calendar={false}
+        platform={month.platform ?? null}
+        label={label}
+        onRename={onRename}
+      />
     );
   }
 

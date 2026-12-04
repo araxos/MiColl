@@ -62,6 +62,7 @@ import { applyAppIcon } from "@/lib/appIcon";
 import { clearThumbMemo } from "@/hooks/useThumb";
 import { LOCK_SETTINGS_EVENT } from "@/lib/lock";
 import { getModeHotkey, eventToCombo, toggleSfwMode } from "@/lib/contentMode";
+import { getSearchHotkey } from "@/lib/searchHotkey";
 import { dismissSplash, splashReady } from "@/lib/splash";
 import { setPhoneBridgeActive } from "@/lib/phoneBridge";
 import { PhoneUploads } from "@/components/PhoneUploads";
@@ -125,10 +126,11 @@ export default function App() {
     return () => window.removeEventListener(DUPLICATES_EVENT, onDup);
   }, []);
 
-  // global search: Ctrl/Cmd+K or the "micoll:search" event
+  // global search: its shortcut (Ctrl+K unless changed in Settings › Shortcuts) or the
+  // "micoll:search" event
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if (eventToCombo(e) === getSearchHotkey()) {
         e.preventDefault();
         setSearchOpen((o) => !o);
       }

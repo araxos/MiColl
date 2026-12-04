@@ -30,6 +30,7 @@ import {
   DatabaseBackup,
   History,
   Eye,
+  Keyboard,
   Info,
   Image as ImageIcon,
   MessageSquare,
@@ -57,6 +58,7 @@ import { HistoryPanel } from "@/components/HistoryPanel";
 import { SdPanel } from "@/components/SdPanel";
 import { PhonePanel } from "@/components/PhonePanel";
 import { ContentPanel } from "@/components/ContentPanel";
+import { ShortcutsPanel } from "@/components/ShortcutsPanel";
 import { VersionPanel } from "@/components/VersionPanel";
 import { FeedbackPanel } from "@/components/FeedbackPanel";
 import { LanguagePanel } from "@/components/LanguagePanel";
@@ -193,6 +195,12 @@ const SECTIONS: NavSection[] = [
     label: "Content",
     Icon: Eye,
     keywords: "sfw nsfw content mode adult blur safe for work",
+  },
+  {
+    id: "shortcuts",
+    label: "Shortcuts",
+    Icon: Keyboard,
+    keywords: "shortcut shortcuts hotkey hotkeys keyboard keys key combo ctrl k global search find open",
   },
   {
     id: "platforms",
@@ -2279,6 +2287,11 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
             <ContentPanel />
           </section>
         )}
+
+        {/* key combos (global search) */}
+        <section id="shortcuts" className={cn(glass, "scroll-mt-4")}>
+          <ShortcutsPanel />
+        </section>
 
         {(
           <div id="platforms" className="scroll-mt-4">

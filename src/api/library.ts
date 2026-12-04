@@ -644,6 +644,30 @@ export async function addCustomBreak(
   await invoke("add_custom_break", { artistId: Number(artistId), platform, yearName, monthName });
 }
 
+/** What a break over several months did (months with rewards are left out). */
+export interface BreakRange {
+  added: number;
+  /** labels of the months that already have rewards ("2021-05") */
+  taken: string[];
+}
+
+/** Make every month from one to another (both included) a break. */
+export async function addBreakRange(
+  artistId: string,
+  platform: string | null,
+  from: { year: number; month: number },
+  to: { year: number; month: number },
+): Promise<BreakRange> {
+  return invoke<BreakRange>("add_break_range", {
+    artistId: Number(artistId),
+    platform,
+    fromYear: from.year,
+    fromMonth: from.month,
+    toYear: to.year,
+    toMonth: to.month,
+  });
+}
+
 export async function addSkippedPeriod(
   artistId: string,
   platform: string | null,

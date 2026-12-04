@@ -72,6 +72,7 @@ const SYNCED = [
   "micoll.minimal",
   "micoll.settingsConcise",
   "micoll.modeHotkey",
+  "micoll.searchHotkey",
   "micoll.homeDblToggle",
   "micoll.autoUpdateCheck",
   "micoll.windowButtons",
