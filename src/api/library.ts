@@ -3086,3 +3086,70 @@ export async function editWmRemove(
 export async function wmRewardOf(path: string): Promise<[number, string] | null> {
   return invoke<[number, string] | null>("wm_reward_of", { path });
 }
+
+/* ---- achievements --------------------------------------------------------- */
+
+/** A coin (or a higher tier of one) that was just reached. */
+export interface EarnedCoin {
+  coin: string;
+  /** 1 = Bronze … 4 = Holo; a single-tier coin is 1 */
+  tier: number;
+  name: string;
+}
+
+export interface CoinState {
+  id: string;
+  group: "main" | "bonus" | "secret" | "crown";
+  /** lucide icon name for the front */
+  icon: string;
+  /** tier reached, 0 = locked */
+  tier: number;
+  /** how many tiers there are (1 or 4) */
+  tiers: number;
+  value: number;
+  needs: number[];
+  /** tier names, English in every language */
+  names: string[];
+  /** when each reached tier was reached (unix seconds), lowest first */
+  dates: number[];
+}
+
+export interface AchievementsOverview {
+  coins: CoinState[];
+  /** reached by this look (the library changed since the last one) */
+  earned: EarnedCoin[];
+  firstVisit: boolean;
+  /** the creator Devotion counts */
+  bestCreator: string | null;
+  bestCreatorNsfw: boolean;
+}
+
+/** Everything the Achievements page shows (stores what the library reached). */
+export async function achievementsOverview(): Promise<AchievementsOverview> {
+  return invoke<AchievementsOverview>("achievements_overview");
+}
+
+/** The page was seen once. */
+export async function achievementsSeen(): Promise<void> {
+  return invoke("achievements_seen");
+}
+
+/** Count something only the window sees (told by the event too). */
+export async function achievementsCount(
+  key: "waifu" | "update_checks" | "locks" | "own_template",
+): Promise<EarnedCoin[]> {
+  return invoke<EarnedCoin[]>("achievements_count", { key });
+}
+
+/** Look at the library after it changed; what it reached comes as ACHIEVEMENTS_EVENT. */
+export async function achievementsCheck(): Promise<void> {
+  return invoke("achievements_check");
+}
+
+/** The screen saver is on (a new coin's message waits). */
+export async function achievementsQuiet(): Promise<boolean> {
+  return invoke("achievements_quiet");
+}
+
+/** The event with the coins just reached (EarnedCoin[]). */
+export const ACHIEVEMENTS_EVENT = "achievements-earned";

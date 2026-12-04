@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Gift, LayoutDashboard, NotebookPen, Settings, Wallpaper } from "lucide-react";
+import { Gift, LayoutDashboard, NotebookPen, Settings, Trophy, Wallpaper } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { AppLogo } from "@/components/AppLogo";
 import { useT } from "@/lib/i18n";
@@ -16,6 +16,7 @@ import {
   useSidebarText,
 } from "@/lib/sidebar";
 import { setWishlistButton, useWishlistButton } from "@/lib/wishlistButton";
+import { setAchievementsOn, useAchievementsOn } from "@/lib/achievements";
 import { setGraveyardButton, setGraveyardMode, useGraveyardButton, useGraveyardMode } from "@/lib/graveyard";
 import { GraveyardIcon } from "@/lib/graveyardIcon";
 import { useSafeMode } from "@/lib/safeMode";
@@ -24,8 +25,8 @@ import { toggleOnClass, useAccent } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 /**
- * The Dock: the bar on the left of every page: the logo (hides it), the app's main pages,
- * the wishlist and the graveyard, and the bar's own settings at the bottom. With the mouse on the page buttons it opens over the
+ * The Dock: the bar on the left of every page: the logo (hides it), the app's main pages
+ * (Dashboard, Wallpaper Hub, Notes, Achievements), the wishlist and the graveyard, and the bar's own settings at the bottom. With the mouse on the page buttons it opens over the
  * page with their names (if they're on); the top bar stays uncovered. The theme looks are
  * in index.css (.side-*).
  */
@@ -63,6 +64,7 @@ function SideSettings() {
   const text = useSidebarText();
   const wallpapers = useDockWallpapers();
   const notes = useDockNotes();
+  const achievements = useAchievementsOn();
   const wishlist = useWishlistButton();
   const graveyard = useGraveyardButton();
   const [open, setOpen] = useState(false);
@@ -107,6 +109,8 @@ function SideSettings() {
               </p>
               <SettingRow label={t("Wallpaper Hub")} checked={wallpapers} onChange={setDockWallpapers} />
               <SettingRow label={t("Notes")} checked={notes} onChange={setDockNotes} />
+              {/* off: no page and no messages, counting goes on */}
+              <SettingRow label={t("Achievements")} checked={achievements} onChange={setAchievementsOn} />
               <SettingRow label={t("Wishlist")} checked={wishlist} onChange={setWishlistButton} />
               <SettingRow
                 label={t("Graveyard")}
@@ -208,16 +212,18 @@ function PageList({ onPick }: { onPick?: () => void }) {
   const safe = useSafeMode();
   const showWallpapers = useDockWallpapers();
   const showNotes = useDockNotes();
+  const showAchievements = useAchievementsOn();
   const showWishlist = useWishlistButton() && !safe;
   const showGraveyard = useGraveyardButton() && !safe;
   const graveyardMode = useGraveyardMode();
   const onWallpapers = pathname.startsWith("/wallpapers");
   const onNotes = pathname.startsWith("/notes");
+  const onAchievements = pathname.startsWith("/achievements");
   const onWishlist = pathname.startsWith("/wishlist");
   // the graveyard is the dashboard in another mode, lit only there
   const graveyardLit = graveyardMode && pathname === "/";
   // the pages next to the dashboard; Dashboard from one of them goes back to where it was
-  const aside = onWallpapers || onNotes;
+  const aside = onWallpapers || onNotes || onAchievements;
 
   // creators, settings… hang under the dashboard
   const pages: { path: string; Icon: typeof Gift; title: string; here: boolean; go?: () => void }[] = [
@@ -231,6 +237,9 @@ function PageList({ onPick }: { onPick?: () => void }) {
     },
     ...(showWallpapers ? [{ path: "/wallpapers", Icon: Wallpaper, title: t("Wallpaper Hub"), here: onWallpapers }] : []),
     ...(showNotes ? [{ path: "/notes", Icon: NotebookPen, title: t("Notes"), here: onNotes }] : []),
+    ...(showAchievements
+      ? [{ path: "/achievements", Icon: Trophy, title: t("Achievements"), here: onAchievements }]
+      : []),
     ...(showWishlist ? [{ path: "/wishlist", Icon: Gift, title: t("Wishlist"), here: onWishlist }] : []),
     ...(showGraveyard
       ? [

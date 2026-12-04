@@ -11857,3 +11857,512 @@ html[data-holo-freq="2"] .vid-ctrl .vid-knob::before {
 [data-accent="iridescent"] .micoll-viewer .vid-ctrl .viewer-icon-btn:not([data-active]) svg {
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.75));
 }
+
+/* ---- Achievements: the coins (components/achievements/Coin.tsx) ---------------------
+   A real coin: the metal lit in bands round it (a conic gradient, like turned metal), a
+   thin rim, a four-pointed star standing out of the field with its points on the rim,
+   the four corners between them the same metal, darker; the icon struck into the star
+   (SVG light #ach-raise, CoinDefs), the reeded side under the coin. Bronze, Silver and
+   Gold look the same in every theme; Holo is pearl pastel on the standard themes and the
+   theme's own on the premium ones (rose gold, neon chrome, foil, ruby). A click turns a
+   coin over (a transition, it works with the animations off); the shimmer, sheen and
+   embers are animations, so they stop with the switch and hold still in the idle pause
+   (.app-content; the message in the corner has its own rules). Palettes: 0 deep … 4
+   highlight. */
+@property --ach-spin {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 0deg;
+}
+.ach-coin {
+  --ach-size: 6.5rem;
+  width: var(--ach-size);
+  height: var(--ach-size);
+  perspective: 700px;
+  border-radius: 9999px;
+  outline: none;
+  --ach-relief: var(--m1);
+}
+.ach-coin[data-size="lg"] {
+  --ach-size: 10.5rem;
+}
+.ach-coin[data-size="sm"] {
+  --ach-size: 3.25rem;
+}
+.ach-turn {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transition: transform 0.6s cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+.ach-coin[data-turned] .ach-turn {
+  transform: rotateY(180deg);
+}
+.ach-coin:focus-visible .ach-face {
+  outline: 2px solid var(--color-brand-400);
+  outline-offset: 3px;
+}
+.ach-face {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 9999px;
+  backface-visibility: hidden;
+  background: conic-gradient(from 35deg, var(--m1), var(--m4) 8%, var(--m3) 16%, var(--m1) 30%, var(--m2) 41%, var(--m4) 51%, var(--m3) 59%, var(--m0) 74%, var(--m2) 87%, var(--m1));
+  box-shadow:
+    inset 0.07rem 0.09rem 0.1rem rgba(255, 255, 255, 0.5),
+    inset -0.07rem -0.1rem 0.16rem rgba(0, 0, 0, 0.5);
+  color: var(--ach-ink);
+}
+.ach-face > :not(.ach-star) {
+  position: relative;
+  z-index: 1;
+}
+.ach-star {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 0;
+}
+.ach-back {
+  transform: rotateY(180deg);
+  gap: 0.1rem;
+  padding: 0.9rem;
+  line-height: 1.15;
+}
+.ach-back > :not(.ach-star) {
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+/* the icon, struck into the star */
+.ach-icon {
+  width: 27%;
+  height: 27%;
+  color: var(--ach-relief);
+  filter: url(#ach-raise) drop-shadow(0.6px 0.9px 0.5px rgba(0, 0, 0, 0.6));
+}
+.ach-back-metal {
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+.ach-back-name {
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.ach-back-date,
+.ach-back-count,
+.ach-back-creator {
+  font-size: 0.6rem;
+  font-weight: 600;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ach-coin[data-size="lg"] .ach-back-name {
+  font-size: 0.95rem;
+}
+.ach-coin[data-size="lg"] :is(.ach-back-date, .ach-back-count, .ach-back-metal) {
+  font-size: 0.72rem;
+}
+.ach-secret {
+  font-size: 1.4rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  opacity: 0.6;
+}
+.ach-coin[data-size="sm"] .ach-secret {
+  font-size: 0.8rem;
+}
+/* the coin's reeded side, under it */
+.ach-thick {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  transform: translateY(0.22rem);
+  background: repeating-linear-gradient(90deg, var(--m0) 0 1.5px, var(--m2) 1.5px 3px);
+  box-shadow: 0 0.3rem 0.9rem rgba(0, 0, 0, 0.55);
+}
+.ach-coin[data-size="lg"] .ach-thick {
+  transform: translateY(0.34rem);
+}
+.ach-coin[data-size="sm"] .ach-thick {
+  transform: translateY(0.14rem);
+}
+
+/* the metals */
+.ach-coin[data-metal="locked"] {
+  --m0: #0b0c0f;
+  --m1: #18191e;
+  --m2: #272a30;
+  --m3: #383c44;
+  --m4: #50555e;
+  --ach-ink: #9aa0aa;
+  --ach-relief: var(--m3);
+}
+.ach-coin[data-metal="bronze"] {
+  --m0: #3a1804;
+  --m1: #7a3b14;
+  --m2: #b8682f;
+  --m3: #e8a468;
+  --m4: #ffdcb8;
+  --ach-ink: #3a1804;
+}
+.ach-coin[data-metal="silver"] {
+  --m0: #3a4049;
+  --m1: #77818e;
+  --m2: #b3bbc6;
+  --m3: #e1e6ec;
+  --m4: #ffffff;
+  --ach-ink: #2a2f37;
+}
+.ach-coin[data-metal="gold"] {
+  --m0: #4a2f00;
+  --m1: #8f6208;
+  --m2: #cc9b2c;
+  --m3: #f2cf63;
+  --m4: #fff4c8;
+  --ach-ink: #432a00;
+}
+/* Holo, the standard themes: pearl pastel, a soft shimmer turning slowly round it */
+.ach-coin[data-metal="holo"] {
+  --m0: #5c6378;
+  --m1: #8f8bb8;
+  --m2: #cfd5e6;
+  --m3: #eef1f8;
+  --m4: #ffffff;
+  --ach-ink: #3a3550;
+  --ach-relief: #7b77a8;
+}
+html:not([data-accent="sakura"], [data-accent="cyberpunk"], [data-accent="iridescent"], [data-accent="corruptruby"])
+  .ach-coin[data-metal="holo"]
+  .ach-face {
+  background:
+    conic-gradient(
+      from var(--ach-spin),
+      rgba(255, 120, 200, 0.16),
+      rgba(255, 228, 120, 0.16),
+      rgba(120, 255, 190, 0.16),
+      rgba(120, 190, 255, 0.16),
+      rgba(200, 140, 255, 0.16),
+      rgba(255, 120, 200, 0.16)
+    ),
+    radial-gradient(circle at 24% 20%, rgba(255, 170, 220, 0.75), transparent 38%),
+    radial-gradient(circle at 80% 24%, rgba(165, 238, 190, 0.7), transparent 34%),
+    radial-gradient(circle at 86% 74%, rgba(165, 208, 255, 0.78), transparent 38%),
+    radial-gradient(circle at 20% 80%, rgba(198, 178, 255, 0.72), transparent 38%),
+    radial-gradient(circle at 63% 56%, rgba(255, 236, 165, 0.6), transparent 28%),
+    radial-gradient(circle at 40% 44%, rgba(232, 168, 228, 0.55), transparent 28%),
+    radial-gradient(circle at 50% 92%, rgba(150, 225, 240, 0.6), transparent 30%),
+    #f3f5fb;
+  animation: ach-spin 24s linear infinite;
+}
+@keyframes ach-spin {
+  to {
+    --ach-spin: 360deg;
+  }
+}
+/* a sheen running over every Holo coin */
+.ach-coin[data-metal="holo"] .ach-face::after {
+  content: "";
+  position: absolute;
+  inset: -40%;
+  background: linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, 0.55) 50%, transparent 60%);
+  transform: translateX(-60%);
+  animation: ach-sheen 4.5s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes ach-sheen {
+  0%,
+  55% {
+    transform: translateX(-60%);
+  }
+  100% {
+    transform: translateX(60%);
+  }
+}
+
+/* the star and the corners (white and black over the metal, so every metal keeps its
+   colour: the corners darker, the star lighter) */
+.ach-st-rim {
+  fill: none;
+  stroke: rgba(30, 34, 50, 0.4);
+  stroke-width: 0.6;
+}
+.ach-st-corner {
+  fill: rgba(0, 0, 0, 0.24);
+  stroke: rgba(30, 34, 50, 0.45);
+  stroke-width: 0.5;
+}
+.ach-coin[data-metal="holo"] .ach-st-corner {
+  fill: rgba(64, 44, 130, 0.2);
+}
+.ach-coin[data-metal="locked"] .ach-st-corner {
+  fill: rgba(0, 0, 0, 0.45);
+}
+.ach-back .ach-st-corner {
+  fill: rgba(255, 255, 255, 0.18);
+}
+.ach-st-star {
+  fill: rgba(255, 255, 255, 0.2);
+  stroke: rgba(30, 34, 50, 0.5);
+  stroke-width: 0.6;
+  stroke-linejoin: round;
+}
+.ach-coin[data-metal="locked"] .ach-st-star {
+  fill: rgba(255, 255, 255, 0.1);
+}
+.ach-st-bevel {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.65);
+  stroke-width: 0.45;
+  stroke-linejoin: round;
+}
+
+/* Sakura: rose gold */
+html[data-accent="sakura"] .ach-coin[data-metal="holo"] {
+  --m0: #5a2629;
+  --m1: #9c5653;
+  --m2: #d38d86;
+  --m3: #f3c3ba;
+  --m4: #fff2ee;
+  --ach-ink: #5a2629;
+  --ach-relief: var(--m1);
+}
+html[data-accent="sakura"] .ach-coin[data-metal="holo"] .ach-face {
+  box-shadow:
+    inset 0.07rem 0.09rem 0.1rem rgba(255, 255, 255, 0.5),
+    inset -0.07rem -0.1rem 0.16rem rgba(120, 40, 50, 0.45),
+    0 0 1.1rem rgba(244, 114, 182, 0.35);
+}
+
+/* Cyberpunk: dark chrome with neon in its reflections (plain chrome reads as Silver) */
+html[data-accent="cyberpunk"] .ach-coin[data-metal="holo"] {
+  --m0: #05070d;
+  --m1: #161b29;
+  --m2: #00d8f0;
+  --m3: #b9f6ff;
+  --m4: #ff2bd6;
+  --ach-ink: #e8fbff;
+  --ach-relief: #fcee0a;
+}
+html[data-accent="cyberpunk"] .ach-coin[data-metal="holo"] .ach-face {
+  box-shadow:
+    inset 0 0 0 1px #00e5ff,
+    inset -0.07rem -0.1rem 0.16rem rgba(0, 0, 0, 0.5),
+    0 0 0.6rem rgba(0, 229, 255, 0.7),
+    0 0 1.4rem rgba(255, 43, 214, 0.45);
+}
+html[data-accent="cyberpunk"] .ach-coin[data-metal="holo"] .ach-back > :not(.ach-star) {
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.7);
+}
+html[data-accent="cyberpunk"] .ach-coin[data-metal="holo"] .ach-back {
+  background: radial-gradient(circle at 40% 32%, #2a3550, #121726 60%, #05070d);
+}
+html[data-accent="cyberpunk"] .ach-coin[data-metal="holo"] .ach-st-rim {
+  stroke: #00e5ff;
+  stroke-width: 0.9;
+}
+html[data-accent="cyberpunk"] .ach-coin[data-metal="holo"] .ach-st-star {
+  stroke: #fcee0a;
+  stroke-width: 0.8;
+  fill: rgba(0, 229, 255, 0.12);
+}
+html[data-accent="cyberpunk"] .ach-coin[data-metal="holo"] .ach-st-corner {
+  fill: rgba(5, 7, 13, 0.45);
+  stroke: #ff2bd6;
+}
+
+/* Iridescent: foil */
+html[data-accent="iridescent"] .ach-coin[data-metal="holo"] {
+  --m0: #5b4b9a;
+  --m1: #9b86e8;
+  --m2: #e7b8ff;
+  --m3: #b8f0dc;
+  --m4: #fff3c0;
+  --ach-ink: #2e2650;
+  --ach-relief: #6a55c8;
+}
+
+/* Pyre: ruby with embers */
+html[data-accent="corruptruby"] .ach-coin[data-metal="holo"] {
+  --m0: #2a0410;
+  --m1: #6e0828;
+  --m2: #c3124f;
+  --m3: #ff5a8f;
+  --m4: #ffc2d6;
+  --ach-ink: #2a0410;
+  --ach-relief: var(--m1);
+}
+html[data-accent="corruptruby"] .ach-coin[data-metal="holo"] .ach-face {
+  animation: ach-ember 3.2s ease-in-out infinite;
+}
+@keyframes ach-ember {
+  0%,
+  100% {
+    box-shadow:
+      inset 0.07rem 0.09rem 0.1rem rgba(255, 200, 200, 0.45),
+      inset -0.07rem -0.1rem 0.16rem rgba(40, 0, 10, 0.5),
+      0 0 0.8rem rgba(255, 90, 40, 0.45);
+  }
+  50% {
+    box-shadow:
+      inset 0.07rem 0.09rem 0.1rem rgba(255, 200, 200, 0.45),
+      inset -0.07rem -0.1rem 0.16rem rgba(40, 0, 10, 0.5),
+      0 0 1.6rem rgba(255, 120, 50, 0.75);
+  }
+}
+
+/* the ring around a coin on its way to the next tier */
+.ach-ring {
+  inset: -0.55rem;
+  width: calc(100% + 1.1rem);
+  height: calc(100% + 1.1rem);
+  transform: rotate(-90deg);
+}
+.ach-ring circle {
+  fill: none;
+  stroke-width: 3;
+}
+.ach-ring-track {
+  stroke: rgba(255, 255, 255, 0.08);
+}
+.ach-ring-fill {
+  stroke: var(--color-brand-400);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.8s ease;
+}
+html[data-accent="cyberpunk"] .ach-ring-fill {
+  stroke: #fcee0a;
+  filter: drop-shadow(0 0 3px rgba(252, 238, 10, 0.7));
+  stroke-linecap: butt;
+}
+html[data-accent="iridescent"] .ach-ring-fill {
+  stroke: #c4b5fd;
+}
+html[data-accent="sakura"] .ach-ring-fill {
+  stroke: #f9a8d4;
+}
+html[data-accent="corruptruby"] .ach-ring-fill {
+  stroke: #ff4d86;
+  filter: drop-shadow(0 0 3px rgba(255, 77, 134, 0.6));
+}
+
+/* the words under the coins and in the sections */
+.ach-heading,
+.ach-title {
+  color: #f4f4f5;
+}
+.ach-tier {
+  color: var(--color-brand-300);
+}
+.ach-sub,
+.ach-what {
+  color: #a1a1aa;
+}
+.ach-count {
+  color: #71717a;
+}
+html[data-accent="cyberpunk"] :is(.ach-tier, .ach-heading) {
+  color: #fcee0a;
+}
+html[data-accent="cyberpunk"] .ach-heading {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+html[data-accent="cyberpunk"] .ach-what {
+  color: #8fdbe6;
+}
+/* the frosted page is light behind the words: brighter grey */
+html[data-accent="iridescent"] :is(.ach-sub, .ach-what) {
+  color: rgba(255, 255, 255, 0.78);
+}
+html[data-accent="iridescent"] .ach-count {
+  color: rgba(255, 255, 255, 0.6);
+}
+html[data-accent="iridescent"] .ach-tier {
+  color: #d8ccff;
+}
+html[data-accent="sakura"] .ach-tier {
+  color: #f9a8d4;
+}
+html[data-accent="corruptruby"] .ach-tier {
+  color: #ff7aa8;
+}
+
+/* the message in the bottom right (CoinNotice): it sits outside .app-content, so it
+   has its own rules for the animations switch and the idle pause */
+.ach-notice {
+  animation: ach-notice-in 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+@keyframes ach-notice-in {
+  from {
+    opacity: 0;
+    transform: translateX(2.5rem);
+  }
+}
+.ach-notice .ach-coin {
+  pointer-events: none;
+}
+.ach-notice-coin {
+  position: relative;
+  animation: ach-coin-in 0.9s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+@keyframes ach-coin-in {
+  from {
+    opacity: 0;
+    transform: perspective(400px) rotateY(-540deg) scale(0.4);
+  }
+  70% {
+    opacity: 1;
+  }
+}
+[data-animations="off"] :is(.ach-notice, .ach-notice *, .ach-notice *::before, .ach-notice *::after) {
+  animation: none !important;
+}
+html[data-fx-idle="1"] :is(.ach-notice *, .ach-notice *::before, .ach-notice *::after) {
+  animation-play-state: paused !important;
+}
+/* the first visit: the coins pop in */
+.ach-welcome {
+  animation: ach-fade 0.3s ease both;
+}
+@keyframes ach-fade {
+  from {
+    opacity: 0;
+  }
+}
+.ach-welcome-panel {
+  animation: ach-rise 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+@keyframes ach-rise {
+  from {
+    opacity: 0;
+    transform: translateY(1rem) scale(0.97);
+  }
+}
+.ach-welcome-coin {
+  animation: ach-pop 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+}
+@keyframes ach-pop {
+  from {
+    opacity: 0;
+    transform: perspective(400px) rotateY(180deg) scale(0.3);
+  }
+}
+/* coming in must never stop halfway (it would stay invisible): the idle pause leaves
+   these alone, only the loops on the coins pause */
+html[data-fx-idle="1"] :is(.ach-notice, .ach-notice-coin, .ach-welcome, .ach-welcome-panel, .ach-welcome-coin) {
+  animation-play-state: running !important;
+}

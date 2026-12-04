@@ -46,7 +46,14 @@ export function TraySync({ locked, safe, onLock }: { locked: boolean; safe: bool
       .listen("micoll://lock", () => {
         // the menu item is only there with a password, but check: without one the lock
         // screen would have nothing to ask
-        void api.hasPassword().then((has) => has && lockRef.current()).catch(() => {});
+        void api
+          .hasPassword()
+          .then((has) => {
+            if (!has) return;
+            void api.achievementsCount("locks").catch(() => {});
+            lockRef.current();
+          })
+          .catch(() => {});
       })
       .then((off) => {
         if (alive) unlisten = off;

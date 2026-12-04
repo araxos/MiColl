@@ -53,6 +53,7 @@ import type { Collection } from "@/types";
 import { Cover } from "@/components/Cover";
 import { seedGradient, cn } from "@/lib/utils";
 import { useT, useTf, useTp } from "@/lib/i18n";
+import { versionLabelText } from "@/lib/versionLabel";
 import { isTauri, mediaUrl, previewUrl, thumbUrl } from "@/lib/tauri";
 import { useDragOut } from "@/lib/dragOut";
 import { useOptimizeLargeImages } from "@/lib/optimizeLarge";
@@ -2171,7 +2172,7 @@ export function ImageViewer({
                       <VersionRow
                         key={v.id}
                         active={curVer?.activeId === v.id}
-                        label={v.label || tf("Edit {n}", { n: i + 1 })}
+                        label={v.label ? versionLabelText(v.label, t) : tf("Edit {n}", { n: i + 1 })}
                         sub={v.createdAt ?? undefined}
                         onClick={() => void switchVersion(v.id)}
                         onDelete={() => void removeVersion(v.id)}

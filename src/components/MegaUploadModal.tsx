@@ -33,6 +33,7 @@ import { useDialogTheme } from "@/lib/dialogTheme";
 import { ThemedSelect } from "@/components/ThemedSelect";
 import { cn } from "@/lib/utils";
 import { useT, useTf, useTp } from "@/lib/i18n";
+import { versionLabelText } from "@/lib/versionLabel";
 
 /** How many file names are listed before "+N more". */
 const NAME_PREVIEW = 3;
@@ -534,7 +535,7 @@ export function MegaUploadModal({
                               .map((v, i) => ({
                                 value: `v${v.id}`,
                                 label:
-                                  (v.label || `Edit ${i + 1}`) +
+                                  (v.label ? versionLabelText(v.label, t) : `Edit ${i + 1}`) +
                                   (vers[files[0]]?.activeId === v.id ? ` · ${t("shown")}` : ""),
                               }))
                               .reverse(),

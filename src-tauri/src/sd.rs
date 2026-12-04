@@ -103,6 +103,21 @@ pub struct SdSummary {
     pub errors: Vec<String>,
     /// The user stopped the job. Everything in moved is done, the rest is still queued.
     pub cancelled: bool,
+    /// Bytes that went to the disk (achievements).
+    #[serde(skip)]
+    pub bytes: u64,
+}
+
+/// Bytes of the files in a folder (and below).
+fn dir_bytes(dir: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    rd.flatten()
+        .map(|e| match e.file_type() {
+            Ok(ft) if ft.is_dir() => dir_bytes(&e.path()),
+            Ok(ft) if ft.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
+            _ => 0,
+        })
+        .sum()
 }
 
 /* ---- stopping a job ------------------------------------------------------ */
@@ -891,6 +906,7 @@ pub fn transport(
                     continue;
                 }
                 moved.push(row.folder.clone());
+                sum.bytes += dir_bytes(&dest);
                 sum.moved += 1;
             }
             Err(e) => {
@@ -1000,6 +1016,7 @@ pub fn backup(conn: &Connection, progress: Progress<'_>) -> Result<SdSummary, St
                         let _ = std::fs::remove_dir_all(&old);
                     }
                 }
+                sum.bytes += dir_bytes(&dest);
                 copied.push((row.folder.clone(), dest_s));
                 sum.moved += 1;
             }
@@ -1938,6 +1955,7 @@ mod tests {
         let thumbs = base.join("thumbs");
         let sum = transport(&conn, &thumbs, None, false, &|_, _, _| {}).unwrap();
         assert_eq!((sum.moved, sum.failed), (1, 0), "{:?}", sum.errors);
+        assert!(sum.bytes > 0, "the moved bytes are counted");
 
         let sd_folder: String = conn
             .query_row("SELECT folder_path FROM rewards WHERE id=?1", params![rid], |r| r.get(0))
@@ -2369,6 +2387,8 @@ mod tests {
         assert_eq!(mark_rewards(&conn, &[rid], SdMode::Backup, true).unwrap(), 1);
         let sum = backup(&conn, &|_, _, _| {}).unwrap();
         assert_eq!((sum.moved, sum.failed), (1, 0), "{:?}", sum.errors);
+        // "one" + "two" went to the disk (achievements)
+        assert_eq!(sum.bytes, 6);
 
         let (vol, marked, bk, bkp) = cols(&conn, rid);
         assert_eq!(vol, None, "a backup never sets sd_volume");

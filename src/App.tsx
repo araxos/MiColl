@@ -23,6 +23,9 @@ import { WishlistPage } from "@/pages/WishlistPage";
 import { FavoritesPage } from "@/pages/FavoritesPage";
 import { WallpaperHubPage } from "@/pages/WallpaperHubPage";
 import { NotesPage } from "@/pages/NotesPage";
+import { AchievementsPage } from "@/pages/AchievementsPage";
+import { CoinDefs } from "@/components/achievements/Coin";
+import { CoinNotice } from "@/components/achievements/CoinNotice";
 import { ArtistPage } from "@/pages/ArtistPage";
 import { MonthDetailPage } from "@/pages/MonthDetailPage";
 import { SettingsPage } from "@/pages/SettingsPage";
@@ -366,6 +369,9 @@ export default function App() {
             )}
             {/* the watermark remover, opened with an event (reward menu, editor) */}
             <WatermarkHost />
+            {/* the coins' light and the message when one is reached */}
+            <CoinDefs />
+            <CoinNotice active={booted && !locked} />
             <AnimatePresence>
               {locked && (
                 <LockScreen
@@ -391,6 +397,7 @@ export default function App() {
               <Route path="/favorites" element={<FavoritesPage onLock={lockNow} />} />
               <Route path="/wallpapers" element={<WallpaperHubPage onLock={lockNow} />} />
               <Route path="/notes" element={<NotesPage onLock={lockNow} />} />
+              <Route path="/achievements" element={<AchievementsPage onLock={lockNow} />} />
               <Route path="/artist/:artistId" element={<ArtistPage onLock={lockNow} />} />
               <Route
                 path="/artist/:artistId/month/:monthId"

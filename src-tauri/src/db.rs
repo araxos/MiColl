@@ -829,6 +829,8 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
          WHERE release_style IS NULL",
         [],
     )?;
+    // achievements (achievements.rs), last: it counts versions saved before it came
+    crate::achievements::ensure_tables(conn)?;
     Ok(())
 }
 

@@ -4,6 +4,7 @@ import { Info, RefreshCw, Download, Check, FolderOpen, Copy, Scale, ArrowRight, 
 import { Button } from "@/components/ui/Button";
 import { LicensesDialog } from "@/components/LicensesDialog";
 import { useActions } from "@/actions";
+import { achievementsCount } from "@/api/library";
 import { toggleOnClass, useAccent } from "@/lib/theme";
 import { useDialogTheme } from "@/lib/dialogTheme";
 import {
@@ -137,6 +138,7 @@ export function VersionPanel() {
     setConfirmed(false);
     manualRef.current = true;
     void checkForUpdates({ manual: true });
+    void achievementsCount("update_checks").catch(() => {});
   };
 
   return (

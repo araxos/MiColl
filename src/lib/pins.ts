@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { queuePrefsSync } from "@/lib/prefs";
+import { isTauri } from "@/lib/tauri";
+import { achievementsCount } from "@/api/library";
 
 /** Pinned artists (shown at the top of the dashboard). */
 export const PINS_EVENT = "micoll:pins";
@@ -26,7 +28,10 @@ function save(pins: string[]) {
 
 export function togglePin(id: string) {
   const p = getPins();
-  save(p.includes(id) ? p.filter((x) => x !== id) : [...p, id]);
+  const pinning = !p.includes(id);
+  save(pinning ? [...p, id] : p.filter((x) => x !== id));
+  // achievements: Waifu
+  if (pinning && isTauri()) void achievementsCount("waifu").catch(() => {});
 }
 
 /** Set of pinned artist ids (updates on change). */

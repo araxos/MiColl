@@ -397,6 +397,12 @@ pub fn is_on() -> bool {
 /// End it.
 fn end(app: &AppHandle) {
     let Some(r) = run().take() else { return };
+    // Dream: the time it was on screen, not a preview
+    if let Some(shown) = r.shown.filter(|_| !r.preview) {
+        use tauri::Manager;
+        let secs = shown.elapsed().as_secs() as i64;
+        crate::achievements::count_db(&app.state::<crate::db::Db>(), crate::achievements::key::SAVER_SECONDS, secs);
+    }
     // first, so the desktop isn't seen in between
     if r.options.lock && !r.preview && r.shown.is_some() {
         win::lock_pc();

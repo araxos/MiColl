@@ -22,6 +22,7 @@ import { useMinimal, toggleMinimal } from "@/lib/minimal";
 import { useCinemaButton, setCinemaButton } from "@/lib/cinemaButton";
 import { usePasswordSet } from "@/lib/lock";
 import { useActions } from "@/actions";
+import { achievementsCount } from "@/api/library";
 import { useData } from "@/store";
 import { useShowHidden, toggleShowHidden } from "@/lib/showHidden";
 import { useInboxCount, startInboxImports } from "@/components/InboxWatcher";
@@ -100,6 +101,7 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
   const onDashboard = location.pathname === "/";
   const onWallpapers = location.pathname.startsWith("/wallpapers");
   const onNotes = location.pathname.startsWith("/notes");
+  const onAchievements = location.pathname.startsWith("/achievements");
   const irid = accent === "iridescent";
   // no OS title bar (decorations off), the header is the drag region
   const customChrome = true;
@@ -153,7 +155,7 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
         {/* the page's name is the home button: the dashboard, or the top of the page when
             already there. Only the text dims on hover */}
         <button
-          onClick={onWallpapers || onNotes ? scrollPageToTop : goHome}
+          onClick={onWallpapers || onNotes || onAchievements ? scrollPageToTop : goHome}
           onDoubleClick={() => {
             if (getHomeDblToggle()) toggleSfwMode();
           }}
@@ -165,7 +167,13 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
             accent === "corruptruby" ? "ruby-title" : "text-base font-semibold text-zinc-100",
           )}
         >
-          {onWallpapers ? t("Wallpaper Hub") : onNotes ? t("Notes") : t("Dashboard")}
+          {onWallpapers
+            ? t("Wallpaper Hub")
+            : onNotes
+              ? t("Notes")
+              : onAchievements
+                ? t("Achievements")
+                : t("Dashboard")}
         </button>
 
         {titleSlot && (
@@ -305,7 +313,10 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
             <Button
               variant="ghost"
               size="icon"
-              onClick={onLock}
+              onClick={() => {
+                void achievementsCount("locks").catch(() => {});
+                onLock();
+              }}
               title={t("Lock MiColl")}
               className="hover:bg-brand-500/15 hover:text-brand-200"
             >

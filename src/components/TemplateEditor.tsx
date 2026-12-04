@@ -563,6 +563,8 @@ export function TemplateEditor({
       let json = buildJson();
       if (wantsVerified) json = await api.signTemplate(json);
       const saved = await api.importTemplate(json, initial?.fileName);
+      // made here from nothing (not an import, not an edit): the secret coin "I Need Structure"
+      if (!initial) void api.achievementsCount("own_template").catch(() => {});
       // remove our history marker before the panel closes us
       if (hasMarker()) window.history.back();
       await onSaved(

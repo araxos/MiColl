@@ -118,6 +118,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     try {
       setArtists(await api.getLibrary());
       loadedRef.current = true;
+      // achievements of the library (pictures, creators …), told by an event
+      void api.achievementsCheck().catch(() => {});
       // the new library has no images, reload them only for open pages
       hydratedRef.current.clear();
       mergedRef.current.clear();

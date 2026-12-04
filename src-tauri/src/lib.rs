@@ -1,3 +1,4 @@
+mod achievements;
 mod ai;
 mod alts;
 mod applog;
@@ -3870,11 +3871,13 @@ async fn inbox_scan(db: State<'_, Db>) -> Result<Vec<inbox::InboxItem>, String> 
             .map_err(map_err)?;
         (dir, inbox::load_seen(&conn), known)
     };
-    tauri::async_runtime::spawn_blocking(move || {
+    let items = tauri::async_runtime::spawn_blocking(move || {
         inbox::scan(std::path::Path::new(&dir), &seen, &known, std::time::SystemTime::now())
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    achievements::inbox_now(&db.conn(), items.len());
+    Ok(items)
 }
 
 /// A creator link's site icon as a data: URL (None = the site has none). Saved after the
@@ -5323,6 +5326,9 @@ async fn import_known(
             }
             let _ = tx.commit();
         }
+    }
+    if !found.is_empty() {
+        achievements::count_once(&db.conn(), achievements::key::DEJA_VU);
     }
     Ok(found)
 }
@@ -6840,6 +6846,17 @@ fn undo_history(
     dek: State<DekState>,
     id: Option<i64>,
 ) -> Result<UndoDone, String> {
+    let done = undo_history_run(app, db.clone(), dek, id)?;
+    achievements::count_db(&db, achievements::key::UNDOS, 1);
+    Ok(done)
+}
+
+fn undo_history_run(
+    app: AppHandle,
+    db: State<Db>,
+    dek: State<DekState>,
+    id: Option<i64>,
+) -> Result<UndoDone, String> {
     let _work = busy::hold("undo");
     let key = session_key(&dek);
     let conn = db.conn();
@@ -7385,15 +7402,17 @@ fn descend_single(dir: &std::path::Path) -> std::path::PathBuf {
 /// image_b64 = current image, mask_b64 = PNG with the painted area.
 /// Returns a PNG data URL. Runs on the blocking pool.
 #[tauri::command]
-async fn edit_inpaint(image_b64: String, mask_b64: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+async fn edit_inpaint(app: AppHandle, image_b64: String, mask_b64: String) -> Result<String, String> {
+    let out = tauri::async_runtime::spawn_blocking(move || {
         let mut img = edit::decode_rgba(&image_b64)?;
         let mask = edit::decode_mask(&mask_b64, img.width(), img.height())?;
         edit::remove_region(&mut img, &mask);
         edit::encode_png_data_url(&img)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    ach(&app, achievements::key::ERASED, 1);
+    Ok(out)
 }
 
 /// Same with the AI engine (local LaMa), needs the model.
@@ -7405,14 +7424,16 @@ async fn edit_inpaint_ai(
 ) -> Result<String, String> {
     let _work = busy::hold("AI edit");
     let data = app_data(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let out = tauri::async_runtime::spawn_blocking(move || {
         let mut img = edit::decode_rgba(&image_b64)?;
         let mask = edit::decode_mask(&mask_b64, img.width(), img.height())?;
         ai::inpaint_lama(&data, &mut img, &mask)?;
         edit::encode_png_data_url(&img)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    ach(&app, achievements::key::ERASED, 1);
+    Ok(out)
 }
 
 /// Expand tool: put the image on a width x height canvas at (x, y) and fill the new
@@ -7466,6 +7487,7 @@ async fn edit_expand(
     let data = app_data(&app)?;
     EXPAND_RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
     ai::STOP.store(false, std::sync::atomic::Ordering::SeqCst);
+    let counter = app.clone();
     let res = tauri::async_runtime::spawn_blocking(move || {
         let mut img = edit::decode_rgba(&image_b64)?;
         // the output size: shrink the picture first (far fewer pixels for the AI to fill)
@@ -7555,6 +7577,9 @@ async fn edit_expand(
     if res.is_ok() && run < runs {
         work.more_follows();
     }
+    if res.is_ok() {
+        ach(&counter, achievements::key::EXPAND, 1);
+    }
     res
 }
 
@@ -7587,13 +7612,15 @@ async fn edit_upscale(
         return Err("That size is out of range.".into());
     }
     let data = app_data(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let up = tauri::async_runtime::spawn_blocking(move || {
         let img = edit::decode_rgba(&image_b64)?;
         let up = ai::upscale(&data, &img, width, height)?;
         edit::encode_png_data_url(&up)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    ach(&app, achievements::key::UPSCALED, 1);
+    Ok(up)
 }
 
 /// Cut out the subject with IS-Net (background transparent). feather softens the edge.
@@ -8372,6 +8399,56 @@ fn encode_version(img: image::RgbaImage, jpeg: bool) -> Result<(Vec<u8>, &'stati
     Ok((bytes, "png"))
 }
 
+/* ---- achievements ------------------------------------------------------ */
+
+/// Everything the Achievements page shows; what the library reached since the last
+/// look is stored on the way.
+#[tauri::command]
+fn achievements_overview(db: State<Db>) -> Result<achievements::Overview, String> {
+    achievements::overview(&db.conn()).map_err(map_err)
+}
+
+/// The page was seen once (the first visit shows what was already earned).
+#[tauri::command]
+fn achievements_seen(db: State<Db>) -> Result<(), String> {
+    achievements::mark_seen(&db.conn()).map_err(map_err)
+}
+
+/// Count something only the window sees (a pinned creator, "Check for updates").
+#[tauri::command]
+fn achievements_count(db: State<Db>, key: String) -> Result<Vec<achievements::Earned>, String> {
+    if !achievements::FRONTEND_KEYS.contains(&key.as_str()) {
+        return Err(format!("not counted from the window: {key}"));
+    }
+    let conn = db.conn();
+    let got = if achievements::ONCE_KEYS.contains(&key.as_str()) {
+        achievements::once(&conn, &key)
+    } else {
+        achievements::add(&conn, &key, 1)
+    }
+    .map_err(map_err)?;
+    achievements::tell(&got);
+    Ok(got)
+}
+
+/// Look at the library after it changed (an import, a rescan …): what it reached is
+/// stored and told.
+#[tauri::command]
+fn achievements_check(db: State<Db>) {
+    achievements::check(&db.conn());
+}
+
+/// The screen saver is on: a new coin's message waits until it's off.
+#[tauri::command]
+fn achievements_quiet() -> bool {
+    screensaver::is_on()
+}
+
+/// Count a finished tool run (takes the DB lock: not while holding it).
+fn ach(app: &AppHandle, k: &str, n: i64) {
+    achievements::count_db(&app.state::<Db>(), k, n);
+}
+
 /// Save the edit as a new VERSION of orig_path (the original isn't touched).
 /// Saved in <app_data>/versions/<id>.jpg or .png (encode_version; encrypted when
 /// unlocked). Becomes active.
@@ -8409,6 +8486,7 @@ fn save_image_version(
     )
     .map_err(map_err)?;
     db::set_active_version(&conn, &orig_path, Some(id)).map_err(map_err)?;
+    achievements::count(&conn, achievements::key::EDITS, 1);
     Ok(db::ImageVersion { id, orig_path, file_path, label, created_at: None })
 }
 
@@ -9834,6 +9912,7 @@ async fn wm_apply(
         }
     }
     wm_progress(&app, job, "remove", total, total);
+    achievements::count_db(&db, achievements::key::WATERMARKS, out.done as i64);
     Ok(out)
 }
 
@@ -9956,7 +10035,7 @@ async fn edit_wm_remove(
         return Err("The AI model isn't downloaded yet.".into());
     }
     let others = if kind == "mark" { wm_others(&db.conn(), &path, WM_OTHERS_MARK) } else { Vec::new() };
-    tauri::async_runtime::spawn_blocking(move || {
+    let out = tauri::async_runtime::spawn_blocking(move || {
         let mut img = edit::decode_rgba(&image_b64)?;
         let mask = edit::decode_mask(&mask_b64, img.width(), img.height())?;
         if edit::mask_bbox(&mask).is_none() {
@@ -9971,7 +10050,9 @@ async fn edit_wm_remove(
         edit::encode_png_data_url(&img)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    ach(&app, achievements::key::WATERMARKS, 1);
+    Ok(out)
 }
 
 /// The reward a picture (or one of its versions) belongs to, for the editor's button.
@@ -13020,7 +13101,9 @@ async fn sd_transport(
     let thumbs_dir = app_cache(&app)?.join("thumbs");
     let key = session_key(&dek);
     let conn = db.conn();
-    sd::transport(&conn, &thumbs_dir, key, then_backup == Some(true), &sd_progress(&app, "transport"))
+    let sum = sd::transport(&conn, &thumbs_dir, key, then_backup == Some(true), &sd_progress(&app, "transport"))?;
+    achievements::count(&conn, achievements::key::MISD_BYTES, sum.bytes as i64);
+    Ok(sum)
 }
 
 /// Bring rewards back from the disk (same check). reward_ids None = all.
@@ -13040,7 +13123,9 @@ async fn sd_return(
 async fn sd_backup_now(app: AppHandle, db: State<'_, Db>) -> Result<sd::SdSummary, String> {
     let _work = busy::hold("MiSD transport");
     let conn = db.conn();
-    sd::backup(&conn, &sd_progress(&app, "backup"))
+    let sum = sd::backup(&conn, &sd_progress(&app, "backup"))?;
+    achievements::count(&conn, achievements::key::MISD_BYTES, sum.bytes as i64);
+    Ok(sum)
 }
 
 /// Mark rewards as extras or not.
@@ -13944,7 +14029,13 @@ pub fn run() {
                     let _ = app.asset_protocol_scope().allow_directory(&root, true);
                 }
             }
+            // achievements: a day for Loyalty, an update for Up to Date
+            if let Err(e) = achievements::started(&conn, &app.package_info().version.to_string()) {
+                eprintln!("achievements at start: {e}");
+            }
             app.manage(std::sync::Mutex::new(conn));
+            achievements::init(app.handle());
+            achievements::keep(app.handle().clone());
             app.manage(std::sync::Mutex::new(None::<crypto::Dek>));
             app.manage(ShareState::default());
             app.manage(bridge::BridgeState::default());
@@ -14254,6 +14345,11 @@ pub fn run() {
             stop_sharing,
             bridge::phone_bridge_start,
             notes::notes_status,
+            achievements_overview,
+            achievements_seen,
+            achievements_count,
+            achievements_check,
+            achievements_quiet,
             notes::notes_list,
             notes::notes_get,
             notes::notes_save,

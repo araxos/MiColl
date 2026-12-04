@@ -58,7 +58,7 @@ export function useReturnToDashboard() {
       const path = pathByIdx.get(i);
       // not known (the window was reloaded)
       if (path == null) break;
-      if (path.startsWith("/wallpapers") || path.startsWith("/notes") || path.startsWith("/settings")) continue;
+      if (["/wallpapers", "/notes", "/achievements", "/settings"].some((p) => path.startsWith(p))) continue;
       navigate(i - idx);
       return;
     }

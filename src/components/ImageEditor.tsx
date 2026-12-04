@@ -56,6 +56,7 @@ import {
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { cn } from "@/lib/utils";
 import { useT, useTf } from "@/lib/i18n";
+import { versionLabelOf, versionTools, type VersionTool } from "@/lib/versionLabel";
 import { isTauri } from "@/lib/tauri";
 import { queuePrefsSync } from "@/lib/prefs";
 import { useFx } from "@/lib/fx";
@@ -446,6 +447,12 @@ export function ImageEditor({
   const wmStrokeRef = useRef(0);
   // the states of the picture that differ from the file only by a removed watermark
   const wmOnlyRef = useRef(new Set<string>());
+  // the tools that made each state of the picture (the saved version's label)
+  const toolsRef = useRef(new Map<string, VersionTool[]>());
+  const madeBy = (from: string, to: string, tool: VersionTool) => {
+    const before = toolsRef.current.get(from) ?? [];
+    toolsRef.current.set(to, before.includes(tool) ? before : [...before, tool]);
+  };
   const setWmMode = (m: WmMode) => {
     setWmModeState(m);
     saveWmMode(m);
@@ -1193,7 +1200,8 @@ export function ImageEditor({
     setHasMask(false);
   };
 
-  const pushWorking = (next: string) => {
+  const pushWorking = (next: string, tool: VersionTool) => {
+    madeBy(working, next, tool);
     commit();
     setWorking(next);
   };
@@ -1246,7 +1254,7 @@ export function ImageEditor({
     try {
       if (useAi) await warmModel("lama", t("Removing (AI)…"));
       const res = useAi ? await editInpaintAi(working, mask) : await editInpaint(working, mask);
-      pushWorking(res);
+      pushWorking(res, "Erased");
       clearMask();
     } catch (err) {
       failed(t("Removing failed"), err);
@@ -1333,7 +1341,7 @@ export function ImageEditor({
       const kind = wmMode === "mark" ? "mark" : "text";
       const res = await editWmRemove(working, mask, versionKey, kind, wmStrokeRef.current);
       if (working === original || wmOnlyRef.current.has(working)) wmOnlyRef.current.add(res);
-      pushWorking(res);
+      pushWorking(res, "Watermark removed");
       clearMask();
       setWmFrameOn(true);
     } catch (err) {
@@ -1371,7 +1379,7 @@ export function ImageEditor({
       const res = useAi
         ? await editUpscale(working, targetW, targetH)
         : await editResize(working, targetW, targetH);
-      pushWorking(res);
+      pushWorking(res, useAi ? "Upscaled" : "Resized");
     } catch (err) {
       failed(t("Resizing failed"), err);
     } finally {
@@ -1507,6 +1515,7 @@ export function ImageEditor({
         });
         exLastRef.current = mode === "blur" ? null : { ...job, result, mode, people };
         const before: Snapshot = prev ?? snapshot();
+        madeBy(before.working, result, "Expanded");
         commit(before);
         setWorking(result);
         prev = { ...before, working: result };
@@ -1565,7 +1574,7 @@ export function ImageEditor({
     setBusy(true);
     try {
       await warmModel("isnet", t("Removing background…"));
-      pushWorking(await editCutout(working, feather));
+      pushWorking(await editCutout(working, feather), "Cut out");
     } catch (err) {
       failed(t("Removing the background failed"), err);
     } finally {
@@ -1577,7 +1586,7 @@ export function ImageEditor({
   /* ---- transform: quarter turns, flips, straighten ---------------------- */
   // draw the natural image with a canvas transform (CSS on the <img> doesn't reach
   // drawImage)
-  const drawToWorking = (w: number, h: number, paint: (ctx: CanvasRenderingContext2D) => void) => {
+  const drawToWorking = (w: number, h: number, tool: VersionTool, paint: (ctx: CanvasRenderingContext2D) => void) => {
     const cv = document.createElement("canvas");
     cv.width = Math.max(1, Math.round(w));
     cv.height = Math.max(1, Math.round(h));
@@ -1586,14 +1595,14 @@ export function ImageEditor({
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     paint(ctx);
-    pushWorking(cv.toDataURL("image/png"));
+    pushWorking(cv.toDataURL("image/png"), tool);
   };
 
   // turns and flips are exact (4 turns = original)
   const rotateQuarter = (dir: 1 | -1) => {
     const img = imgRef.current;
     if (!img || !dims || busy) return;
-    drawToWorking(dims.h, dims.w, (ctx) => {
+    drawToWorking(dims.h, dims.w, "Rotated", (ctx) => {
       ctx.translate(dims.h / 2, dims.w / 2);
       ctx.rotate((dir * Math.PI) / 2);
       ctx.drawImage(img, -dims.w / 2, -dims.h / 2);
@@ -1603,7 +1612,7 @@ export function ImageEditor({
   const flipImage = (axis: "h" | "v") => {
     const img = imgRef.current;
     if (!img || !dims || busy) return;
-    drawToWorking(dims.w, dims.h, (ctx) => {
+    drawToWorking(dims.w, dims.h, "Flipped", (ctx) => {
       ctx.translate(axis === "h" ? dims.w : 0, axis === "v" ? dims.h : 0);
       ctx.scale(axis === "h" ? -1 : 1, axis === "v" ? -1 : 1);
       ctx.drawImage(img, 0, 0);
@@ -1617,7 +1626,7 @@ export function ImageEditor({
     const k = straightenScale(dims.w, dims.h, angle);
     const ow = Math.max(1, Math.round(dims.w * k));
     const oh = Math.max(1, Math.round(dims.h * k));
-    drawToWorking(ow, oh, (ctx) => {
+    drawToWorking(ow, oh, "Rotated", (ctx) => {
       ctx.translate(ow / 2, oh / 2);
       ctx.rotate((angle * Math.PI) / 180);
       ctx.drawImage(img, -dims.w / 2, -dims.h / 2);
@@ -1633,7 +1642,7 @@ export function ImageEditor({
   const applyAdjust = () => {
     const img = imgRef.current;
     if (!img || !dims || !adjusted || busy) return;
-    drawToWorking(dims.w, dims.h, (ctx) => {
+    drawToWorking(dims.w, dims.h, "Adjusted", (ctx) => {
       ctx.filter = adjustCss;
       ctx.drawImage(img, 0, 0);
     });
@@ -1661,7 +1670,7 @@ export function ImageEditor({
       cv.width,
       cv.height,
     );
-    pushWorking(cv.toDataURL("image/png"));
+    pushWorking(cv.toDataURL("image/png"), "Cropped");
     setCropRect(null);
   };
 
@@ -1698,12 +1707,15 @@ export function ImageEditor({
    * it counts like the ones of a whole reward. Any other edit: no label.
    */
   const versionLabel = async (): Promise<string | undefined> => {
-    if (!wmOnlyRef.current.has(working)) return undefined;
-    if (path === versionKey) return WM_VERSION_LABEL;
-    const base = await listImageVersions(versionKey)
-      .then((r) => r.versions.find((v) => v.filePath === path)?.label)
-      .catch(() => null);
-    return base === WM_VERSION_LABEL ? WM_VERSION_LABEL : undefined;
+    // edited on top of a version: its tools come first
+    const base =
+      path === versionKey
+        ? null
+        : await listImageVersions(versionKey)
+            .then((r) => r.versions.find((v) => v.filePath === path)?.label ?? null)
+            .catch(() => null);
+    if (wmOnlyRef.current.has(working) && (path === versionKey || base === WM_VERSION_LABEL)) return WM_VERSION_LABEL;
+    return versionLabelOf([...(versionTools(base) ?? []), ...(toolsRef.current.get(working) ?? [])]);
   };
 
   // save as VERSION of the original (the original file isn't touched)

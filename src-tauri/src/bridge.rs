@@ -1657,7 +1657,10 @@ fn handle(req: tiny_http::Request, sh: &Arc<Shared>) {
             if !full.is_file() {
                 return fail(req, 404, "not found");
             }
-            serve_file(req, &full, key);
+            let download = phone_download(&req);
+            if send_file(req, &full, key) && download {
+                sent_to_phone(sh);
+            }
         }
         "/api/upload" => upload(req, sh, &root, &url, &moved),
         "/api/version" => add_version(req, sh, &root, &url, &moved),
@@ -1695,7 +1698,12 @@ fn handle(req: tiny_http::Request, sh: &Arc<Shared>) {
                 sh.src.db().conn().query_row("SELECT file_path FROM image_versions WHERE id = ?1", [id], |r| r.get(0)).ok()
             });
             match file.map(PathBuf::from).filter(|f| f.is_file()) {
-                Some(f) => serve_file(req, &f, key),
+                Some(f) => {
+                    let download = phone_download(&req);
+                    if send_file(req, &f, key) && download {
+                        sent_to_phone(sh);
+                    }
+                }
                 None => fail(req, 404, "no such version"),
             }
         }
@@ -1846,7 +1854,7 @@ fn wm_file(req: tiny_http::Request, sh: &Arc<Shared>, url: &str) {
     }
     match made.unwrap_or_else(|_| Err("the picture couldn't be cleaned".into())) {
         Ok((bytes, ext)) => {
-            let _ = req.respond(
+            let sent = req.respond(
                 tiny_http::Response::from_data(bytes)
                     // a Content-Length, not chunks
                     .with_chunked_threshold(usize::MAX)
@@ -1854,6 +1862,9 @@ fn wm_file(req: tiny_http::Request, sh: &Arc<Shared>, url: &str) {
                     .with_header(header("Cache-Control", "no-store"))
                     .with_header(cors()),
             );
+            if sent.is_ok() {
+                sent_to_phone(sh);
+            }
         }
         Err(e) if e == ai::STOPPED => fail(req, 409, "stopped"),
         // (the phone never sees where files are on the PC)
@@ -1873,14 +1884,34 @@ pub fn forget_watermarks(app: &AppHandle) {
 
 /// A file with Range support (videos seek). Plain files are streamed from disk,
 /// encrypted ones are decrypted in memory first.
+/// A whole file the phone app itself asks for (a download, not the viewer showing a
+/// picture or playing a video): its HTTP client, no range.
+fn phone_download(req: &tiny_http::Request) -> bool {
+    let ranged = req.headers().iter().any(|h| h.field.equiv("Range"));
+    let ureq = req.headers().iter().any(|h| h.field.equiv("User-Agent") && h.value.as_str().starts_with("ureq/"));
+    !ranged && ureq
+}
+
+/// Count a file that went to the phone (achievements).
+fn sent_to_phone(sh: &Arc<Shared>) {
+    crate::achievements::count_db(sh.src.db(), crate::achievements::key::PHONE_FILES, 1);
+}
+
 fn serve_file(req: tiny_http::Request, full: &Path, key: Option<[u8; 32]>) {
+    send_file(req, full, key);
+}
+
+/// Send a file (decrypted). True when the whole file went out.
+fn send_file(req: tiny_http::Request, full: &Path, key: Option<[u8; 32]>) -> bool {
     let ct = media_mime(&full.to_string_lossy());
     let cors = || header("Access-Control-Allow-Origin", "*");
     let range = req.headers().iter().find(|h| h.field.equiv("Range")).map(|h| h.value.as_str().to_string());
     let fail = |req: tiny_http::Request, code: u16| {
         let _ = req.respond(tiny_http::Response::from_string("").with_status_code(code).with_header(cors()));
+        false
     };
     let partial = |req: tiny_http::Request, body: Vec<u8>, start: usize, end: usize, total: usize| {
+        // a piece, not the whole file
         let _ = req.respond(
             tiny_http::Response::from_data(body)
                 .with_status_code(206)
@@ -1889,6 +1920,7 @@ fn serve_file(req: tiny_http::Request, full: &Path, key: Option<[u8; 32]>) {
                 .with_header(header("Content-Range", &format!("bytes {start}-{end}/{total}")))
                 .with_header(cors()),
         );
+        false
     };
 
     if !crypto::file_is_encrypted(full) {
@@ -1907,13 +1939,14 @@ fn serve_file(req: tiny_http::Request, full: &Path, key: Option<[u8; 32]>) {
         if file.seek(SeekFrom::Start(0)).is_err() {
             return fail(req, 404);
         }
-        let _ = req.respond(
-            tiny_http::Response::from_file(file)
-                .with_header(header("Content-Type", ct))
-                .with_header(header("Accept-Ranges", "bytes"))
-                .with_header(cors()),
-        );
-        return;
+        return req
+            .respond(
+                tiny_http::Response::from_file(file)
+                    .with_header(header("Content-Type", ct))
+                    .with_header(header("Accept-Ranges", "bytes"))
+                    .with_header(cors()),
+            )
+            .is_ok();
     }
 
     let Some(k) = key else {
@@ -1928,12 +1961,13 @@ fn serve_file(req: tiny_http::Request, full: &Path, key: Option<[u8; 32]>) {
         let end = end.min(start.saturating_add(RANGE_CHUNK - 1));
         return partial(req, data[start..=end].to_vec(), start, end, total);
     }
-    let _ = req.respond(
+    req.respond(
         tiny_http::Response::from_data(data)
             .with_header(header("Content-Type", ct))
             .with_header(header("Accept-Ranges", "bytes"))
             .with_header(cors()),
-    );
+    )
+    .is_ok()
 }
 
 /* ---- phone -> PC -------------------------------------------------------- */
@@ -3301,9 +3335,25 @@ mod tests {
         assert_eq!(get(&format!("{k}/api/card-image?a=Bea"), None).0, 404);
 
         // the files come from the disk, by the old paths only
+        shared
+            .src
+            .db()
+            .conn()
+            .execute_batch("CREATE TABLE achievement_counters (key TEXT PRIMARY KEY, value INTEGER NOT NULL DEFAULT 0);")
+            .unwrap();
         let enc = |p: &str| urlencoding::encode(p).into_owned();
         assert_eq!(get(&format!("{k}/api/file?p={}", enc("Ahri/Patreon/2026/03/Moved/m.png")), None), (200, b"moved".to_vec()));
         assert_eq!(get(&format!("{k}/api/file?p={}", enc("Bea/Fanbox/2025/01/Set/b.png")), None), (200, b"bea".to_vec()));
+        // whole files the phone app takes count as sent to the phone, a piece (the
+        // player) doesn't
+        assert_eq!(get(&format!("{k}/api/file?p={}", enc("Bea/Fanbox/2025/01/Set/b.png")), Some("bytes=0-1")).0, 206);
+        let sent: i64 = shared
+            .src
+            .db()
+            .conn()
+            .query_row("SELECT value FROM achievement_counters WHERE key = 'phone_files'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sent, 2);
         assert_eq!(get(&format!("{k}/api/file?p={}", enc("Ahri/Patreon/2026/04/Pack/../loose.png")), None).0, 400);
         assert_eq!(get(&format!("{k}/api/file?p={}", enc(&on_disk(&bea.join("b.png")).to_string_lossy())), None).0, 400);
         let (code, body) = get(&format!("{k}/api/versions?p={}", enc("Ahri/Patreon/2026/03/Moved/m.png")), None);
