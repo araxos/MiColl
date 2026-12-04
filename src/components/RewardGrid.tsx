@@ -18,10 +18,12 @@ import { MovePicker, NewFolderDialog } from "@/components/MovePicker";
 import { MergeChoiceDialog } from "@/components/MergeChoiceDialog";
 import { SdNoticeDialog } from "@/components/SdNoticeDialog";
 import { open } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
+import { BulkVersionsDialog } from "@/components/BulkVersionsDialog";
 import { useData } from "@/store";
 import { useActions } from "@/actions";
 import { useSlideshowMenu } from "@/components/AddToSlideshow";
-import { KEEP_FOLDERS_KEY, folderPathOf, setRewardCover, exportFiles, createReward, createMissingReward, importWishCover, ensurePeriod, ensureCustomPeriod, moveRewards, mergeRewards, setWallpaperSlideshow, getSetting, setSetting, sdAvailable, sdMark, sdBackupDrop, setRewardCollabs, setRewardsExtra, setRewardsPartial, setRewardsTier, setRewardsAccess, setRewardNotes, rewardVersionCount, deleteRewardVersions, type SdMode } from "@/api/library";
+import { KEEP_FOLDERS_KEY, folderPathOf, setRewardCover, exportFiles, createReward, createMissingReward, importWishCover, ensurePeriod, ensureCustomPeriod, moveRewards, mergeRewards, setWallpaperSlideshow, getSetting, setSetting, sdAvailable, sdMark, sdBackupDrop, setRewardCollabs, setRewardsExtra, setRewardsPartial, setRewardsTier, setRewardsAccess, setRewardNotes, rewardVersionCount, deleteRewardVersions, bulkVersionsPlan, bulkVersionsAdd, type BulkVersionPlan, type MoveProgress, type SdMode } from "@/api/library";
 import { isTauri } from "@/lib/tauri";
 import { useCardSize } from "@/lib/useCardSize";
 import { useDragOut } from "@/lib/dragOut";
@@ -140,8 +142,17 @@ export function RewardGrid({
     };
     return extrasLast(sortByTier(itemsIn, (it) => it.reward.tier, orderOf));
   }, [itemsIn, owners]);
-  const { openMenu, reveal, requestDelete, rescanReward, showToast, bringBackFromSd, fillRewardInteractive } =
-    useActions();
+  const {
+    openMenu,
+    reveal,
+    requestDelete,
+    rescanReward,
+    showToast,
+    updateToast,
+    dismissToast,
+    bringBackFromSd,
+    fillRewardInteractive,
+  } = useActions();
   const slideshowMenu = useSlideshowMenu();
   const navigate = useNavigate();
   // small buttons use the theme's control style (not grey zinc)
@@ -236,14 +247,48 @@ export function RewardGrid({
     }
   };
 
+  /**
+   * Move with a progress toast at the bottom right from the start (moving many big
+   * folders takes a while): the folders one by one, then the library. It stays until the
+   * page shows the result.
+   */
+  const moveWithProgress = async (ids: string[], periodId: string): Promise<number> => {
+    const job = `move-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const toastId = showToast({
+      tone: "progress",
+      title: tf("Moving {what}…", { what: tp("{n} rewards", ids.length) }),
+      progress: null,
+    });
+    const off = await listen<MoveProgress>("move-progress", (e) => {
+      const p = e.payload;
+      if (p.job !== job) return;
+      updateToast(toastId, {
+        title:
+          p.phase === "files"
+            ? tf("Moving {what}…", { what: tp("{n} rewards", ids.length) })
+            : t("Updating the library…"),
+        detail: p.item ? `${Math.min(p.done + 1, p.total)} / ${p.total} · ${p.item}` : `${p.done} / ${p.total}`,
+        progress: p.total > 0 ? p.done / p.total : null,
+      });
+    }).catch(() => null);
+    try {
+      const n = await moveRewards(ids, periodId, job);
+      updateToast(toastId, { title: t("Updating the library…"), detail: undefined, progress: null });
+      await refresh();
+      return n;
+    } finally {
+      off?.();
+      dismissToast(toastId);
+    }
+  };
+
   /** Move the rewards into the chosen period, then refresh. */
   const doMoveRewards = async (periodId: string) => {
     const ids = movePick?.rewardIds ?? [];
     setMovePick(null);
     if (!ids.length) return;
     try {
-      const n = await moveRewards(ids, periodId);
-      await refresh();
+      const n = await moveWithProgress(ids, periodId);
       exitSelect();
       showToast({ tone: "success", title: tf("Moved {what}", { what: tp("{n} rewards", n) }) });
     } catch (e) {
@@ -267,8 +312,7 @@ export function RewardGrid({
       const periodId = np.custom
         ? await ensureCustomPeriod(np.artistId, np.platform, np.custom.year, np.custom.month)
         : await ensurePeriod(np.artistId, np.platform, np.year, np.month);
-      const n = await moveRewards(ids, String(periodId));
-      await refresh();
+      const n = await moveWithProgress(ids, String(periodId));
       exitSelect();
       showToast({ tone: "success", title: tf("Moved {what}", { what: tp("{n} rewards", n) }) });
     } catch (e) {
@@ -1014,6 +1058,12 @@ export function RewardGrid({
                   icon: <Stamp className="h-4 w-4" />,
                   onClick: () => openWatermark({ rewardId: Number(r.id), label: r.title }),
                 },
+                // a folder of edited pictures: each one a version of the picture its name has in it
+                {
+                  label: t("Add bulk versions"),
+                  icon: <ImagePlus className="h-4 w-4" />,
+                  onClick: () => void startBulkVersions(Number(r.id), r.title),
+                },
                 // every edited version of the reward's pictures at once (the originals stay)
                 {
                   label: t("Delete all versions"),
@@ -1112,6 +1162,42 @@ export function RewardGrid({
           ]
         : []),
     ]);
+  };
+
+  // "Add bulk versions": pick a folder, compare by name, then show what was found
+  const [bulkVersions, setBulkVersions] = useState<{
+    title: string;
+    folder: string;
+    plan: BulkVersionPlan;
+  } | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const startBulkVersions = async (id: number, title: string) => {
+    const folder = await open({ directory: true, multiple: false, title: tf("Versions for “{name}”", { name: title }) });
+    if (typeof folder !== "string") return;
+    try {
+      setBulkVersions({ title, folder, plan: await bulkVersionsPlan(id, folder) });
+    } catch (e) {
+      showToast({ tone: "error", title: t("Couldn’t read the folder"), problem: `${e}` });
+    }
+  };
+  const addBulkVersions = async () => {
+    if (!bulkVersions) return;
+    setBulkBusy(true);
+    try {
+      const pairs = bulkVersions.plan.matches.flatMap((m) => m.files.map((f) => ({ origPath: m.origPath, srcPath: f })));
+      const res = await bulkVersionsAdd(pairs);
+      setBulkVersions(null);
+      await refresh();
+      showToast({
+        tone: res.errors.length ? "warn" : "success",
+        title: tf("Added {what}", { what: tp("{n} versions", res.added) }),
+        detail: res.errors.length ? res.errors.slice(0, 3).join("\n") : undefined,
+      });
+    } catch (e) {
+      showToast({ tone: "error", title: t("Couldn’t add the versions"), problem: `${e}` });
+    } finally {
+      setBulkBusy(false);
+    }
   };
 
   // "Delete all versions": ask with the count first (none: just say so)
@@ -1487,6 +1573,16 @@ export function RewardGrid({
         )}
       </AnimatePresence>
 
+      {bulkVersions && (
+        <BulkVersionsDialog
+          title={bulkVersions.title}
+          folder={bulkVersions.folder}
+          plan={bulkVersions.plan}
+          busy={bulkBusy}
+          onAdd={() => void addBulkVersions()}
+          onClose={() => !bulkBusy && setBulkVersions(null)}
+        />
+      )}
       {versionWipe && (
         <ConfirmDialog
           title={t("Delete all versions?")}

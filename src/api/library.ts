@@ -1654,6 +1654,25 @@ export async function addImageVersionFromFile(origPath: string, srcPath: string)
   return invoke<ImageVersion>("add_image_version_from_file", { origPath, srcPath });
 }
 
+/** "Add bulk versions": what a folder holds for a reward's pictures, by file name. */
+export interface BulkVersionPlan {
+  matches: { origPath: string; origName: string; files: string[] }[];
+  missing: string[];
+  unused: string[];
+  unclear: string[];
+}
+
+export async function bulkVersionsPlan(rewardId: number, folder: string): Promise<BulkVersionPlan> {
+  return invoke<BulkVersionPlan>("bulk_versions_plan", { rewardId, folder });
+}
+
+/** Add the found versions (each file a version of its picture, the last one is shown). */
+export async function bulkVersionsAdd(
+  pairs: { origPath: string; srcPath: string }[],
+): Promise<{ added: number; pictures: number; errors: string[] }> {
+  return invoke("bulk_versions_add", { pairs });
+}
+
 /** List an image's versions plus which one is active (null = original). */
 export async function listImageVersions(
   origPath: string,
@@ -2264,11 +2283,22 @@ export async function ensurePeriod(
 }
 
 /** Move whole reward folders into a different period (month/platform). */
-export async function moveRewards(rewardIds: string[], destPeriodId: string): Promise<number> {
+export async function moveRewards(rewardIds: string[], destPeriodId: string, job?: string): Promise<number> {
   return invoke<number>("move_rewards", {
     rewardIds: rewardIds.map(Number),
     destPeriodId: Number(destPeriodId),
+    // tags the "move-progress" events for the progress toast
+    job: job ?? null,
   });
+}
+
+/** How far a move is: the folders ("files"), then the library's rows ("library"). */
+export interface MoveProgress {
+  job: string;
+  phase: "files" | "library";
+  done: number;
+  total: number;
+  item: string;
 }
 
 /**

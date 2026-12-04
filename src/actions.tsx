@@ -124,6 +124,8 @@ interface ActionsCtx {
   showToast: (t: Omit<ToastData, "id">) => number;
   /** Take a toast away early (e.g. to show a newer one in its place). */
   dismissToast: (id: number) => void;
+  /** Change a shown toast (a progress toast's bar and text). */
+  updateToast: (id: number, patch: Partial<Omit<ToastData, "id">>) => void;
   /**
    * Take back the newest history row (Ctrl+Z) or a given one, with the toast and a
    * library reload. Resolves true when it worked.
@@ -1196,6 +1198,7 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
     openExternally,
     showToast,
     dismissToast,
+    updateToast,
     undoHistory,
   };
   const live = useRef(latest);
@@ -1224,9 +1227,10 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
       openExternally: fwd("openExternally"),
       showToast,
       dismissToast,
+      updateToast,
       undoHistory: fwd("undoHistory"),
     };
-  }, [backed, showToast, dismissToast]);
+  }, [backed, showToast, dismissToast, updateToast]);
 
   return (
     <Ctx.Provider value={value}>

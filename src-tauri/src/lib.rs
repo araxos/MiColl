@@ -3171,8 +3171,22 @@ async fn move_rewards(
     db: State<'_, Db>,
     reward_ids: Vec<i64>,
     dest_period_id: i64,
+    job: Option<String>,
 ) -> Result<u32, String> {
     let _work = busy::hold("moving rewards");
+    // how far it is, for the UI's toast ("move-progress", tagged with job): the folders
+    // first, then the library's rows
+    let report = {
+        let app = app.clone();
+        move |phase: &str, done: usize, total: usize, item: &str| {
+            if let Some(job) = &job {
+                let _ = app.emit(
+                    "move-progress",
+                    serde_json::json!({ "job": job, "phase": phase, "done": done, "total": total, "item": item }),
+                );
+            }
+        }
+    };
     let dest_dir = {
         let conn = db.conn();
         period_month_dir(&conn, dest_period_id)
@@ -3197,11 +3211,14 @@ async fn move_rewards(
     };
 
     let dest_dir2 = dest_dir.clone();
+    let report2 = report.clone();
     let moved: Vec<(i64, String, String)> =
         tauri::async_runtime::spawn_blocking(move || -> Vec<(i64, String, String)> {
             let _ = std::fs::create_dir_all(&dest_dir2);
             let mut moved = Vec::new();
-            for (id, title, old) in sources {
+            let total = sources.len();
+            for (i, (id, title, old)) in sources.into_iter().enumerate() {
+                report2("files", i, total, &title);
                 let old_path = std::path::Path::new(&old);
                 if !old_path.is_dir() || old_path.parent() == Some(dest_dir2.as_path()) {
                     continue; // missing, or already living in the destination
@@ -3211,6 +3228,7 @@ async fn move_rewards(
                     moved.push((id, old, target.to_string_lossy().to_string()));
                 }
             }
+            report2("files", total, total, "");
             moved
         })
         .await
@@ -3219,9 +3237,11 @@ async fn move_rewards(
     let count = moved.len() as u32;
     {
         let conn = db.conn();
-        for (id, old, new) in &moved {
+        for (i, (id, old, new)) in moved.iter().enumerate() {
+            report("library", i, moved.len(), &file_name_of(new));
             db::move_reward(&conn, *id, dest_period_id, old, new).map_err(map_err)?;
         }
+        report("library", moved.len(), moved.len(), "");
         let (artist, place) = period_place(&conn, dest_period_id);
         let items = moved
             .iter()
@@ -8402,7 +8422,21 @@ fn add_image_version_from_file(
     orig_path: String,
     src_path: String,
 ) -> Result<db::ImageVersion, String> {
-    let src = std::path::Path::new(&src_path);
+    let key = session_key(&dek);
+    let conn = db.conn();
+    store_version_file(&app, &conn, key, orig_path, &src_path)
+}
+
+/// Copy a picture from disk into the versions folder as a version of orig_path (kept in
+/// its own format, encrypted when the library is). It becomes the shown one.
+fn store_version_file(
+    app: &AppHandle,
+    conn: &rusqlite::Connection,
+    key: Option<[u8; 32]>,
+    orig_path: String,
+    src_path: &str,
+) -> Result<db::ImageVersion, String> {
+    let src = std::path::Path::new(src_path);
     let bytes = std::fs::read(src).map_err(|e| format!("read {}: {e}", src.display()))?;
     let ext = match image::guess_format(&bytes) {
         Ok(image::ImageFormat::Png) => "png",
@@ -8417,12 +8451,10 @@ fn add_image_version_from_file(
         .map(|s| s.to_string_lossy().trim().to_string())
         .filter(|s| !s.is_empty());
 
-    let dir = app_data(&app)?.join("versions");
+    let dir = app_data(app)?.join("versions");
     std::fs::create_dir_all(&dir).map_err(map_err)?;
-    let key = session_key(&dek);
 
-    let conn = db.conn();
-    let id = db::add_image_version(&conn, &orig_path, "", label.as_deref()).map_err(map_err)?;
+    let id = db::add_image_version(conn, &orig_path, "", label.as_deref()).map_err(map_err)?;
     // <id>.<ext>, never over a file that's left from an old version
     let mut dest = dir.join(format!("{id}.{ext}"));
     let mut n = 2;
@@ -8444,8 +8476,151 @@ fn add_image_version_from_file(
         rusqlite::params![id, file_path],
     )
     .map_err(map_err)?;
-    db::set_active_version(&conn, &orig_path, Some(id)).map_err(map_err)?;
+    db::set_active_version(conn, &orig_path, Some(id)).map_err(map_err)?;
     Ok(db::ImageVersion { id, orig_path, file_path, label, created_at: None })
+}
+
+/* ---- bulk versions: a folder of edited pictures for a whole reward ---- */
+
+/// Pictures that can be versions (what store_version_file takes).
+const VERSION_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+
+/// One picture of the reward and the folder's files that are its versions.
+#[derive(serde::Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct BulkVersionMatch {
+    orig_path: String,
+    orig_name: String,
+    files: Vec<String>,
+}
+
+/// What "Add bulk versions" found in a folder for a reward.
+#[derive(serde::Serialize, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct BulkVersionPlan {
+    /// pictures with at least one version file
+    matches: Vec<BulkVersionMatch>,
+    /// the reward's pictures nothing was found for (their file names)
+    missing: Vec<String>,
+    /// folder files whose name has no picture's name in it
+    unused: Vec<String>,
+    /// folder files that fit two pictures of the same name (in different subfolders)
+    unclear: Vec<String>,
+}
+
+fn stem_lower(p: &std::path::Path) -> String {
+    p.file_stem().map(|s| s.to_string_lossy().trim().to_lowercase()).unwrap_or_default()
+}
+
+/// Which file is a version of which picture: a file belongs to the picture whose name
+/// (without the extension) is in the file's name, any case. When several are in it, the
+/// longest wins ("10" over "1" for "10_edit"). Pictures and files keep their order.
+fn plan_bulk_versions(originals: &[String], files: &[std::path::PathBuf]) -> BulkVersionPlan {
+    let stems: Vec<String> = originals.iter().map(|o| stem_lower(std::path::Path::new(o))).collect();
+    let mut found: Vec<Vec<String>> = vec![Vec::new(); originals.len()];
+    let mut plan = BulkVersionPlan::default();
+    for f in files {
+        let name = stem_lower(f);
+        let shown = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let best = stems.iter().filter(|s| !s.is_empty() && name.contains(s.as_str())).map(|s| s.len()).max();
+        let Some(len) = best else {
+            plan.unused.push(shown);
+            continue;
+        };
+        let hits: Vec<usize> = (0..stems.len()).filter(|&i| stems[i].len() == len && name.contains(stems[i].as_str())).collect();
+        // same name twice (two subfolders): which one is meant isn't clear
+        if hits.len() > 1 {
+            plan.unclear.push(shown);
+            continue;
+        }
+        found[hits[0]].push(f.to_string_lossy().to_string());
+    }
+    for (i, files) in found.into_iter().enumerate() {
+        let orig_name = std::path::Path::new(&originals[i])
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if files.is_empty() {
+            plan.missing.push(orig_name);
+        } else {
+            plan.matches.push(BulkVersionMatch { orig_path: originals[i].clone(), orig_name, files });
+        }
+    }
+    plan
+}
+
+/// Compare a folder with a reward's pictures (by name only, nothing is added yet).
+/// Only the folder itself, not its subfolders.
+#[tauri::command]
+fn bulk_versions_plan(db: State<Db>, reward_id: i64, folder: String) -> Result<BulkVersionPlan, String> {
+    let originals: Vec<String> = {
+        let conn = db.conn();
+        let mut stmt = conn
+            .prepare("SELECT file_path FROM images WHERE reward_id = ?1 ORDER BY sort, rel_name")
+            .map_err(map_err)?;
+        let rows = stmt.query_map([reward_id], |r| r.get::<_, String>(0)).map_err(map_err)?;
+        rows.flatten().filter(|p| indexer::is_image(std::path::Path::new(p))).collect()
+    };
+    if originals.is_empty() {
+        return Err("This reward has no pictures.".into());
+    }
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&folder)
+        .map_err(|e| format!("Couldn't read {folder}: {e}"))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| VERSION_EXTS.contains(&e.to_ascii_lowercase().as_str()))
+        })
+        .collect();
+    files.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    Ok(plan_bulk_versions(&originals, &files))
+}
+
+/// One version to add: the picture and the file.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BulkVersionPair {
+    orig_path: String,
+    src_path: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BulkVersionResult {
+    added: u32,
+    pictures: u32,
+    errors: Vec<String>,
+}
+
+/// Add the versions "Add bulk versions" found (each file copied, the last one of a
+/// picture is the shown one). A file that fails is skipped and named in errors.
+#[tauri::command]
+async fn bulk_versions_add(
+    app: AppHandle,
+    db: State<'_, Db>,
+    dek: State<'_, DekState>,
+    pairs: Vec<BulkVersionPair>,
+) -> Result<BulkVersionResult, String> {
+    let _work = busy::hold("adding versions");
+    let key = session_key(&dek);
+    let conn = db.conn();
+    let mut added = 0;
+    let mut pictures = std::collections::HashSet::new();
+    let mut errors = Vec::new();
+    for p in pairs {
+        match store_version_file(&app, &conn, key, p.orig_path.clone(), &p.src_path) {
+            Ok(_) => {
+                added += 1;
+                pictures.insert(p.orig_path);
+            }
+            Err(e) => errors.push(e),
+        }
+    }
+    db::checkpoint(&conn);
+    Ok(BulkVersionResult { added, pictures: pictures.len() as u32, errors })
 }
 
 /// Versions of an image + the active one (None = original).
@@ -14055,6 +14230,8 @@ pub fn run() {
             delete_image_version,
             reward_version_count,
             delete_reward_versions,
+            bulk_versions_plan,
+            bulk_versions_add,
             set_password,
             has_password,
             verify_password,
@@ -15394,5 +15571,42 @@ mod graveyard_tests {
 
         drop(conn);
         let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod bulk_version_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// a file goes to the picture whose name is in its name, the longest name wins
+    #[test]
+    fn versions_are_matched_by_name() {
+        let originals: Vec<String> = ["C:/r/1.jpg", "C:/r/10.jpg", "C:/r/Cover.png", "C:/r/2.jpg", "C:/r/a/Same.jpg", "C:/r/b/same.jpg"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let files: Vec<PathBuf> = ["1_edit.png", "10 clean.jpg", "10 clean v2.jpg", "COVER-nowm.webp", "notes.png", "same_fixed.jpg"]
+            .iter()
+            .map(|f| PathBuf::from(format!("C:/v/{f}")))
+            .collect();
+        let plan = plan_bulk_versions(&originals, &files);
+        let got: Vec<(&str, Vec<&str>)> = plan
+            .matches
+            .iter()
+            .map(|m| (m.orig_name.as_str(), m.files.iter().map(|f| f.rsplit('/').next().unwrap()).collect()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("1.jpg", vec!["1_edit.png"]),
+                ("10.jpg", vec!["10 clean.jpg", "10 clean v2.jpg"]),
+                ("Cover.png", vec!["COVER-nowm.webp"]),
+            ]
+        );
+        assert_eq!(plan.missing, ["2.jpg", "Same.jpg", "same.jpg"]);
+        assert_eq!(plan.unused, ["notes.png"]);
+        // two pictures called "same" in different folders: not guessed
+        assert_eq!(plan.unclear, ["same_fixed.jpg"]);
     }
 }

@@ -731,16 +731,28 @@ export function ImageViewer({
   const [moveImgs, setMoveImgs] = useState<string[] | null>(null);
   const selAnchor = useRef<number | null>(null);
 
-  /** Move the images into a reward, then refresh and close. */
+  /**
+   * Move the images into a reward. The viewer stays open: the moved ones leave it and it
+   * shows the next one (the one before at the end), like after a delete.
+   */
   const doMoveImages = async (rewardId: string) => {
     const ids = moveImgs ?? [];
     setMoveImgs(null);
     if (!ids.length) return;
+    // the list as it was, to find the neighbour
+    const snapshot = items;
+    const cur = current;
     try {
       const n = await moveImages(ids, rewardId);
-      await refresh();
       showToast({ tone: "success", title: tf("Moved {what}", { what: tp("{n} files", n) }) });
-      onClose();
+      // not all of them went: which ones is unknown here, so it's closed as before
+      if (n < ids.length) {
+        await refresh();
+        onClose();
+        return;
+      }
+      leaveView(new Set(ids), snapshot, cur);
+      await refresh();
     } catch (e) {
       showToast({ tone: "error", title: t("Couldn’t move"), detail: `${e}` });
     }
@@ -1131,6 +1143,43 @@ export function ImageViewer({
   const current = items[index] ?? items[0];
 
   /**
+   * Take items out of the viewer after they were deleted or moved away: it stays on the
+   * current one if that's still here, else goes to the next (or the one before at the
+   * end), and only closes when nothing is left.
+   */
+  const leaveView = (ids: Set<string>, snapshot: ViewerItem[], cur: ViewerItem) => {
+    if (ids.size === 0) return;
+    const survivors = snapshot.filter((it) => !ids.has(it.id));
+    if (survivors.length === 0) {
+      onClose();
+      return;
+    }
+    let focusId: string | undefined;
+    if (!ids.has(cur.id)) {
+      focusId = cur.id;
+    } else {
+      const positions = [...ids]
+        .map((id) => snapshot.findIndex((it) => it.id === id))
+        .filter((p) => p >= 0);
+      const maxPos = positions.length ? Math.max(...positions) : index;
+      focusId =
+        snapshot.slice(maxPos + 1).find((it) => !ids.has(it.id))?.id ??
+        [...snapshot.slice(0, maxPos)].reverse().find((it) => !ids.has(it.id))?.id;
+    }
+    if (focusId) {
+      currentIdRef.current = focusId;
+      placedRef.current = true;
+    }
+    ids.forEach((id) => srcCacheRef.current.delete(id));
+    setRemovedIds((prev) => {
+      const n = new Set(prev);
+      ids.forEach((id) => n.add(id));
+      return n;
+    });
+    setSelected(new Set());
+  };
+
+  /**
    * Delete media from the viewer. The viewer stays open and moves to a neighbour,
    * only closes when nothing is left. Works for one item or a selection.
    */
@@ -1144,36 +1193,7 @@ export function ImageViewer({
     const doneFocus = (kept?: string[]) => {
       // files another program held stay, and so do their images
       kept?.forEach((id) => ids.delete(id));
-      if (ids.size === 0) return;
-      const survivors = snapshot.filter((it) => !ids.has(it.id));
-      if (survivors.length === 0) {
-        onClose();
-        return;
-      }
-      // stay on the current image if it wasn't deleted, else go to the next survivor
-      let focusId: string | undefined;
-      if (!ids.has(cur.id)) {
-        focusId = cur.id;
-      } else {
-        const positions = [...ids]
-          .map((id) => snapshot.findIndex((it) => it.id === id))
-          .filter((p) => p >= 0);
-        const maxPos = positions.length ? Math.max(...positions) : index;
-        focusId =
-          snapshot.slice(maxPos + 1).find((it) => !ids.has(it.id))?.id ??
-          [...snapshot.slice(0, maxPos)].reverse().find((it) => !ids.has(it.id))?.id;
-      }
-      if (focusId) {
-        currentIdRef.current = focusId;
-        placedRef.current = true;
-      }
-      ids.forEach((id) => srcCacheRef.current.delete(id));
-      setRemovedIds((prev) => {
-        const n = new Set(prev);
-        ids.forEach((id) => n.add(id));
-        return n;
-      });
-      setSelected(new Set());
+      leaveView(ids, snapshot, cur);
     };
     const bulk = real.length > 1;
     const allVideo = real.every((t) => t.kind === "video");
