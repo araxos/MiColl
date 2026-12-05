@@ -2076,6 +2076,8 @@ export const dict: Dict = {
   "No identical images found.": "Одинаковых изображений не найдено.",
   "Keep": "Оставить",
   "optimized": "оптимизировано",
+  "Original: {w} × {h} px": "Оригинал: {w} × {h} px",
+  "Optimized: {w} × {h} px": "Оптимизировано: {w} × {h} px",
   "Save properties": "Сохранить свойства",
   "Saved into the file itself — these also appear in Windows Explorer → Properties → Details. Some file types only support a subset.": "Сохраняется прямо в файл — также видно в Проводнике Windows → Свойства → Подробно. Некоторые типы файлов поддерживают только часть полей.",
   "{n} encrypted (skipped)": "зашифровано: {n} (пропущено)",

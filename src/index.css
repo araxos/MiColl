@@ -8656,6 +8656,15 @@ img {
   }
 }
 
+/* the viewer's filmstrip in comfy mode: it still scrolls (wheel), just without a bar */
+.viewer-strip-bare {
+  scrollbar-width: none !important;
+}
+.viewer-strip-bare::-webkit-scrollbar {
+  display: none !important;
+  height: 0 !important;
+}
+
 /* the editor's options bar scrolls instead of wrapping, a visible scrollbar
    would change its height, so hide it */
 .editor-optionsbar {

@@ -2014,6 +2014,8 @@ export const dict: Dict = {
   "No identical images found.": "Nenhuma imagem idêntica encontrada.",
   "Keep": "Manter",
   "optimized": "otimizada",
+  "Original: {w} × {h} px": "Original: {w} × {h} px",
+  "Optimized: {w} × {h} px": "Otimizada: {w} × {h} px",
   "Save properties": "Salvar propriedades",
   "Saved into the file itself — these also appear in Windows Explorer → Properties → Details. Some file types only support a subset.": "Salvas no próprio arquivo — também aparecem no Explorador do Windows → Propriedades → Detalhes. Alguns tipos de arquivo só aceitam uma parte.",
   "{n} encrypted (skipped)": "{n} criptografados (ignorados)",

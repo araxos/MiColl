@@ -48,6 +48,7 @@ import {
   ImagePlus,
   ArrowUpToLine,
   ArrowDownToLine,
+  Zap,
 } from "lucide-react";
 import type { Collection } from "@/types";
 import { Cover } from "@/components/Cover";
@@ -2084,6 +2085,11 @@ export function ImageViewer({
         </AnimatePresence>
       </div>
 
+      {/* comfy with the bars hidden: a thin strip along the top still drags the window */}
+      {comfy && !chromeVisible && (
+        <div data-tauri-drag-region className="absolute inset-x-0 top-0 z-30 h-6" />
+      )}
+
       {/* top controls, empty space drags the window */}
       <div
         data-tauri-drag-region
@@ -2112,6 +2118,22 @@ export function ImageViewer({
               </span>
             )}
             {!comfy && fileBytes != null ? ` · ${fmtSize(fileBytes)}` : ""}
+            {/* comfy: just a symbol, the sizes on hover */}
+            {comfy && resized && origDims && (
+              <span
+                title={[
+                  t("optimized"),
+                  tf("Original: {w} × {h} px", { w: origDims.w, h: origDims.h }) +
+                    (fileBytes != null ? ` · ${fmtSize(fileBytes)}` : ""),
+                  dims ? tf("Optimized: {w} × {h} px", { w: dims.w, h: dims.h }) : "",
+                ]
+                  .filter(Boolean)
+                  .join("\n")}
+                className="ml-1.5 inline-flex translate-y-px cursor-help items-center rounded-full bg-white/10 p-0.5 text-zinc-300 ring-1 ring-inset ring-white/15"
+              >
+                <Zap className="h-2.5 w-2.5" />
+              </span>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-1">
@@ -2420,8 +2442,8 @@ export function ImageViewer({
         ref={stageRef}
         className={cn(
           "items-center justify-center overflow-hidden",
-          // a video in comfy / full view goes out to the sides too, the arrows lie over it
-          isVideo && (comfy || videoFull) ? "px-0" : "px-16",
+          // comfy / a video in full view: the picture goes out to the sides too, the arrows lie over it
+          comfy || (isVideo && videoFull) ? "px-0" : "px-16",
           comfy ? "absolute inset-0 flex" : "relative flex flex-1",
         )}
       >
@@ -2602,7 +2624,10 @@ export function ImageViewer({
         onMouseEnter={() => setOnBars(true)}
         onMouseLeave={() => setOnBars(false)}
         className={cn(
-          "flex items-center gap-2 overflow-x-auto px-5 py-3",
+          "flex items-center gap-2 overflow-x-auto px-5",
+          // comfy: no scrollbar (the wheel and dragging still scroll), the thumbnails sit
+          // right at the bottom
+          comfy ? "viewer-strip-bare pb-1.5 pt-3" : "py-3",
           // full view of a video: no strip, the video goes down to the bottom
           isVideo && videoFull && "hidden",
           comfy && "absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/80 via-black/40 to-transparent",

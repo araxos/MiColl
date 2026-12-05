@@ -2076,6 +2076,8 @@ export const dict: Dict = {
   "No identical images found.": "Nie znaleziono identycznych obrazów.",
   "Keep": "Zachowaj",
   "optimized": "zoptymalizowany",
+  "Original: {w} × {h} px": "Oryginał: {w} × {h} px",
+  "Optimized: {w} × {h} px": "Zoptymalizowany: {w} × {h} px",
   "Save properties": "Zapisz właściwości",
   "Saved into the file itself — these also appear in Windows Explorer → Properties → Details. Some file types only support a subset.": "Zapisywane w samym pliku — widoczne też w Eksploratorze Windows → Właściwości → Szczegóły. Niektóre typy plików obsługują tylko część pól.",
   "{n} encrypted (skipped)": "zaszyfrowane: {n} (pominięte)",

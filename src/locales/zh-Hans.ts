@@ -1989,6 +1989,8 @@ export const dict: Dict = {
   "No identical images found.": "未找到相同的图片。",
   "Keep": "保留",
   "optimized": "已优化",
+  "Original: {w} × {h} px": "原始尺寸：{w} × {h} px",
+  "Optimized: {w} × {h} px": "优化后：{w} × {h} px",
   "Save properties": "保存属性",
   "Saved into the file itself — these also appear in Windows Explorer → Properties → Details. Some file types only support a subset.": "直接保存在文件中 — 也会显示在 Windows 资源管理器 → 属性 → 详细信息中。部分文件类型只支持其中一部分。",
   "{n} encrypted (skipped)": "{n} 个已加密（已跳过）",

@@ -1989,6 +1989,8 @@ export const dict: Dict = {
   "No identical images found.": "同一の画像は見つかりませんでした。",
   "Keep": "残す",
   "optimized": "最適化",
+  "Original: {w} × {h} px": "元のサイズ: {w} × {h} px",
+  "Optimized: {w} × {h} px": "最適化後: {w} × {h} px",
   "Save properties": "プロパティを保存",
   "Saved into the file itself — these also appear in Windows Explorer → Properties → Details. Some file types only support a subset.": "ファイル自体に保存されます。Windows エクスプローラーの［プロパティ］→［詳細］にも表示されます。ファイルの種類によっては一部しか対応していません。",
   "{n} encrypted (skipped)": "暗号化済み {n} 件（スキップ）",
