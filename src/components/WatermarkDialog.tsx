@@ -429,6 +429,11 @@ export function WatermarkDialog({ rewardId, label, onClose }: { rewardId: number
               {scan.skipped > 0 && (
                 <p className="text-xs text-zinc-500">{tf("Skipped (videos, GIFs, other files): {n}", { n: scan.skipped })}</p>
               )}
+              {scan.done > 0 && (
+                <p className="text-xs text-zinc-500">
+                  {tf("Left out, already without watermark: {n}", { n: scan.done })}
+                </p>
+              )}
               {scan.items.length > 0 && (
                 <>
                   <p className="text-xs text-zinc-500">

@@ -1815,7 +1815,7 @@ fn wm_scan(mut req: tiny_http::Request, sh: &Arc<Shared>, root: &Path, moved: &L
         let stop = || stop() || wm_locked(&sh2, key);
         let mut rewards = Vec::new();
         for (reward, list) in asked {
-            let (pics, _) = crate::wm_pictures_of(&sh2.src.db().conn(), reward, true)?;
+            let (pics, _, _) = crate::wm_pictures_of(&sh2.src.db().conn(), reward, true)?;
             let ids: HashSet<i64> = list.iter().map(|(_, id)| *id).collect();
             rewards.push((wm_phone::to_look_at(pics, &ids), list));
         }

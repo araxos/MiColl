@@ -9443,6 +9443,8 @@ struct WmScan {
     /// Pictures looked at, and the rest of the reward (videos, GIFs, other files).
     pictures: u32,
     skipped: u32,
+    /// Pictures left out because they have a "Watermark removed" version already.
+    done: u32,
     /// A template was used: the watermark from the clearest picture laid onto the rest.
     shared: bool,
     /// The file name of that picture.
@@ -9454,15 +9456,18 @@ struct WmScan {
 /// (image id, original, the file that's looked at and cleaned, its active version)
 type WmSource = (i64, String, String, Option<i64>);
 
-/// The pictures of a reward a watermark can come off: (image id, original, what it shows
-/// now = its active version or itself, that version's id), and how many files were
-/// left out (videos, GIFs, other files). from_original: the original instead of what it
-/// shows now.
+/// The pictures of a reward a watermark comes off: (image id, original, the file that's
+/// looked at = the original, its active version), how many files were left out (videos,
+/// GIFs, other files) and how many pictures already have a "Watermark removed" version.
+/// Those are left out: done already. A picture with only own edits (expanded, cropped,
+/// even with the watermark painted out there) is taken from its original, so it gets a
+/// version that's only the watermark off. all: every picture, none left out as done
+/// (to pick the one the mark is framed on, and for the phone).
 fn wm_pictures_of(
     conn: &rusqlite::Connection,
     reward_id: i64,
-    from_original: bool,
-) -> Result<(Vec<WmSource>, u32), String> {
+    all: bool,
+) -> Result<(Vec<WmSource>, u32, u32), String> {
     let mut stmt = conn
         .prepare("SELECT id, file_path FROM images WHERE reward_id = ?1 ORDER BY sort, id")
         .map_err(map_err)?;
@@ -9473,23 +9478,21 @@ fn wm_pictures_of(
         .collect();
     let mut pics = Vec::new();
     let mut skipped = 0u32;
+    let mut done = 0u32;
     for (id, path) in rows {
         let gif = path.to_ascii_lowercase().ends_with(".gif");
         if !dup::is_image(&path) || gif {
             skipped += 1;
             continue;
         }
-        if from_original {
-            pics.push((id, path.clone(), path, None));
+        let (versions, active) = db::list_image_versions(conn, &path).map_err(map_err)?;
+        if !all && versions.iter().any(|v| v.label.as_deref() == Some(WM_VERSION_LABEL) && !v.file_path.is_empty()) {
+            done += 1;
             continue;
         }
-        let (versions, active) = db::list_image_versions(conn, &path).map_err(map_err)?;
-        let shown = active
-            .and_then(|a| versions.iter().find(|v| v.id == a).map(|v| v.file_path.clone()))
-            .unwrap_or_else(|| path.clone());
-        pics.push((id, path, shown, active));
+        pics.push((id, path.clone(), path, active));
     }
-    Ok((pics, skipped))
+    Ok((pics, skipped, done))
 }
 
 #[derive(serde::Serialize)]
@@ -9503,7 +9506,7 @@ struct WmPic {
 /// Mode B: the reward's pictures, to pick the one the mark is framed on.
 #[tauri::command]
 fn wm_pictures(db: State<Db>, reward_id: i64) -> Result<Vec<WmPic>, String> {
-    let (pics, _) = wm_pictures_of(&db.conn(), reward_id, false)?;
+    let (pics, _, _) = wm_pictures_of(&db.conn(), reward_id, true)?;
     Ok(pics.into_iter().map(|(id, _, shown, _)| WmPic { id: id.to_string(), path: shown }).collect())
 }
 
@@ -9554,7 +9557,7 @@ async fn wm_scan(
         return Err("Pick a corner to search.".into());
     }
     // the reward's files, and what each shows now
-    let (pics, skipped) = wm_pictures_of(&db.conn(), reward_id, false)?;
+    let (pics, skipped, done) = wm_pictures_of(&db.conn(), reward_id, false)?;
     WM_STOP.store(false, std::sync::atomic::Ordering::Relaxed);
     let app2 = app.clone();
     let (images, template_from) = tauri::async_runtime::spawn_blocking(move || {
@@ -9567,7 +9570,7 @@ async fn wm_scan(
     let items = wm_items(&images);
     let kept: Vec<WmImage> = images.into_iter().filter(|im| !im.own.is_empty()).collect();
     wm_jobs().lock().map_err(map_err)?.insert(job, WmJob { images: kept });
-    Ok(WmScan { items, pictures, skipped, shared: template_from.is_some(), template_from, missed: Vec::new() })
+    Ok(WmScan { items, pictures, skipped, done, shared: template_from.is_some(), template_from, missed: Vec::new() })
 }
 
 /// Mode A's search: the text in these corners of each picture, the finds compared. What
@@ -9755,7 +9758,7 @@ async fn wm_scan_mark(
         p[0] = if p[0] > 127 { 255 } else { 0 };
     }
     let stroke = if stroke > 0.0 { stroke } else { wm_motif::stroke_width(&mask) };
-    let (pics, skipped) = wm_pictures_of(&db.conn(), reward_id, false)?;
+    let (pics, skipped, done) = wm_pictures_of(&db.conn(), reward_id, false)?;
     WM_STOP.store(false, std::sync::atomic::Ordering::Relaxed);
     let app2 = app.clone();
     let (images, missed) = tauri::async_runtime::spawn_blocking(move || -> Result<(Vec<WmImage>, Vec<String>), String> {
@@ -9820,7 +9823,7 @@ async fn wm_scan_mark(
     let items = wm_items(&images);
     let kept: Vec<WmImage> = images.into_iter().filter(|im| !im.own.is_empty()).collect();
     wm_jobs().lock().map_err(map_err)?.insert(job, WmJob { images: kept });
-    Ok(WmScan { items, pictures, skipped, shared: false, template_from: None, missed })
+    Ok(WmScan { items, pictures, skipped, done, shared: false, template_from: None, missed })
 }
 
 /// A picture and its mask, cloned out of a job (the work runs off the lock).

@@ -3006,6 +3006,8 @@ export interface WmScan {
   /** Pictures looked at, and the rest of the reward (videos, GIFs, other files). */
   pictures: number;
   skipped: number;
+  /** Pictures left out: they have a "Watermark removed" version already. */
+  done: number;
   /** The watermark was taken from the clearest picture and laid onto the others. */
   shared: boolean;
   /** The file name of that picture. */

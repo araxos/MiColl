@@ -799,6 +799,48 @@ fn ncc(s: &Sampled, v: &View, ox: usize, oy: usize) -> f32 {
     cov / (s.norm * var.sqrt())
 }
 
+/// How far the mark may hang over the picture's edge (of its width and height): one set
+/// at the edge is sometimes cut off there.
+const OVER_EDGE: f32 = 0.25;
+/// Of the mark, at least this much in the picture.
+const MIN_INSIDE: f32 = 0.6;
+
+/// ncc where the template may hang over the view's edge: the correlation of the part
+/// inside, a little lower the less of it that is (fewer points fit by chance more easily).
+fn ncc_at(s: &Sampled, v: &View, ox: i32, oy: i32) -> f32 {
+    if ox >= 0 && oy >= 0 && ox as usize + s.w <= v.w && oy as usize + s.h <= v.h {
+        return ncc(s, v, ox as usize, oy as usize);
+    }
+    let (mut n, mut st, mut stt, mut sg, mut sgg, mut stg) = (0f32, 0f32, 0f32, 0f32, 0f32, 0f32);
+    for (x, y, t) in &s.pts {
+        let (gx, gy) = (ox + *x as i32, oy + *y as i32);
+        if gx < 0 || gy < 0 || gx as usize >= v.w || gy as usize >= v.h {
+            continue;
+        }
+        let g = v.map[gy as usize * v.w + gx as usize];
+        n += 1.0;
+        st += t;
+        stt += t * t;
+        sg += g;
+        sgg += g * g;
+        stg += t * g;
+    }
+    let inside = n / s.pts.len().max(1) as f32;
+    if inside < MIN_INSIDE {
+        return 0.0;
+    }
+    let (vt, vg) = (stt - st * st / n, sgg - sg * sg / n);
+    if vt <= 1e-6 || vg <= 1e-6 {
+        return 0.0;
+    }
+    (stg - st * sg / n) / (vt.sqrt() * vg.sqrt()) * inside.powf(0.25)
+}
+
+/// How far (view px) a template of w x h may hang over the view's edge.
+fn over(w: usize, h: usize) -> (i32, i32) {
+    ((w as f32 * OVER_EDGE) as i32, (h as f32 * OVER_EDGE) as i32)
+}
+
 /// A part of the picture (full-size px) as the search sees it at factor f: the outlines
 /// for a bold mark, else the strokes.
 ///
@@ -856,9 +898,10 @@ fn coarse(v: &View, f: f32, m: &Motif, scales: &[f32], count: usize, stop: &dyn 
         if t.w >= v.w || t.h >= v.h {
             continue;
         }
-        for oy in (0..=v.h - t.h).step_by(2) {
-            for ox in (0..=v.w - t.w).step_by(2) {
-                let score = ncc(&t, v, ox, oy);
+        let (mx, my) = over(t.w, t.h);
+        for oy in (-my..=(v.h - t.h) as i32 + my).step_by(2) {
+            for ox in (-mx..=(v.w - t.w) as i32 + mx).step_by(2) {
+                let score = ncc_at(&t, v, ox, oy);
                 if score > 0.15 {
                     cands.push(Place { score, scale: *s, x: ox as f32 / f, y: oy as f32 / f });
                 }
@@ -900,12 +943,17 @@ fn refine(img: &RgbaImage, m: &Motif, f: f32, p: &Place, slack: f32, sizes: &[f3
     for k in sizes {
         let s = p.scale * k;
         let Some(t) = sample(m, s * f, 2500, blur) else { continue };
-        if t.w > v.w || t.h > v.h {
+        // over the edge only where this part ends at the picture's edge
+        let (mx, my) = over(t.w, t.h);
+        let (x0, y0) = (if cx == 0 { -mx } else { 0 }, if cy == 0 { -my } else { 0 });
+        let x1 = v.w as i32 - t.w as i32 + if cx + cw >= w { mx } else { 0 };
+        let y1 = v.h as i32 - t.h as i32 + if cy + ch >= h { my } else { 0 };
+        if x1 < x0 || y1 < y0 {
             continue;
         }
-        for oy in 0..=(v.h - t.h) {
-            for ox in 0..=(v.w - t.w) {
-                let score = ncc(&t, &v, ox, oy);
+        for oy in y0..=y1 {
+            for ox in x0..=x1 {
+                let score = ncc_at(&t, &v, ox, oy);
                 if best.map_or(true, |b| score > b.score) {
                     best = Some(Place { score, scale: s, x: cx as f32 + ox as f32 / f, y: cy as f32 + oy as f32 / f });
                 }
@@ -1280,6 +1328,25 @@ mod tests {
         // a picture without it
         let c = busy(500, 700, 3);
         assert!(find_motif(&c, &m, true, &|| false).map_or(true, |h| h.score < MOTIF_MIN));
+    }
+
+    /// A mark set at the corner, a part of it cut off by the picture's edge, is found too.
+    #[test]
+    fn a_mark_cut_off_at_the_edge_is_found() {
+        let mut a = busy(500, 700, 1);
+        draw_mark(&mut a, 120.0, 520.0, 100.0, 4.0, 20);
+        let m = motif_from_box(&a, 55, 455, 130, 130).expect("mark taken");
+        // ~15 px of it past the right edge, its bar below past the bottom
+        let mut b = busy(500, 700, 2);
+        draw_mark(&mut b, 460.0, 650.0, 100.0, 4.0, 20);
+        let hit = find_motif(&b, &m, false, &|| false).expect("found");
+        assert!(hit.score >= MOTIF_MIN, "score {}", hit.score);
+        assert!((hit.spot.cx - 460.0).abs() < 8.0, "centre x {}", hit.spot.cx);
+        assert_eq!(hit.hit.bbox.2, 499, "the mask reaches the edge");
+        assert!((hit.spot.cy - 660.0).abs() < 12.0, "centre y {}", hit.spot.cy);
+        // a picture without it: nothing taken for it at the edge
+        let c = busy(500, 700, 3);
+        assert!(find_motif(&c, &m, false, &|| false).map_or(true, |h| h.score < MOTIF_UNSURE));
     }
 
     /// Real pictures: WM_MOTIF = a folder with the pictures in orig/ and box.txt

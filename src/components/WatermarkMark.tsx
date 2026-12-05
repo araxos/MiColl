@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { Brush, Eraser, ImageIcon, Loader2, RotateCcw, SquareDashed } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Brush, Eraser, ImageIcon, Loader2, RotateCcw, SquareDashed, ZoomOut } from "lucide-react";
 import { useDialogTheme } from "@/lib/dialogTheme";
 import { cn } from "@/lib/utils";
-import { useT } from "@/lib/i18n";
+import { useT, useTf } from "@/lib/i18n";
 import { mediaUrl, thumbUrl } from "@/lib/tauri";
 import * as api from "@/api/library";
 
@@ -25,6 +25,9 @@ export interface MarkState {
   mask: () => string;
 }
 
+/** How far the picture zooms in (Ctrl + mouse wheel) while the frame is drawn. */
+const MAX_ZOOM = 8;
+
 /** The overlay's colour: the theme's accent, see through. */
 function tint(): string {
   const v = getComputedStyle(document.documentElement).getPropertyValue("--color-brand-400").trim();
@@ -38,6 +41,7 @@ function tint(): string {
  */
 export function WatermarkMark({ rewardId, onChange }: { rewardId: number; onChange: (m: MarkState | null) => void }) {
   const t = useT();
+  const tf = useTf();
   const dlg = useDialogTheme();
   const [pics, setPics] = useState<api.WmPic[] | null>(null);
   const [ref, setRef] = useState<string | null>(null);
@@ -47,8 +51,19 @@ export function WatermarkMark({ rewardId, onChange }: { rewardId: number; onChan
   const [err, setErr] = useState<string | null>(null);
   const [tool, setTool] = useState<"brush" | "eraser">("brush");
   const [size, setSize] = useState(8);
-  // the frame being drawn (display px over the picture)
+  // the frame being drawn (full-size px, so it stays put when the zoom changes)
   const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  // the picture's size on screen without zoom, and the zoom (Ctrl + mouse wheel)
+  const [fit, setFit] = useState<{ w: number; h: number } | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const zoomRef = useRef(1);
+  zoomRef.current = zoom;
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef<HTMLDivElement | null>(null);
+  // the point under the pointer stays there while zooming
+  const anchor = useRef<{ fx: number; fy: number; px: number; py: number } | null>(null);
+  // moving the zoomed picture with the middle mouse button
+  const pan = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const [edits, setEdits] = useState(0);
 
@@ -188,40 +203,137 @@ export function WatermarkMark({ rewardId, onChange }: { rewardId: number; onChan
     }
   };
 
+  // --- the picture's size on screen, and the zoom ---
+  const measure = () => {
+    const img = imgRef.current;
+    const box = boxRef.current;
+    if (!img || !box || !img.naturalWidth) return;
+    const { naturalWidth: nw, naturalHeight: nh } = img;
+    let h = Math.min(nh, window.innerHeight * 0.56);
+    let w = (h * nw) / nh;
+    const most = box.clientWidth || w;
+    if (w > most) {
+      w = most;
+      h = (w * nh) / nw;
+    }
+    setFit({ w: Math.round(w), h: Math.round(h) });
+  };
+  useEffect(() => {
+    setZoom(1);
+    setFit(null);
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ref]);
+
+  // Ctrl + mouse wheel zooms in about the pointer (the wheel alone scrolls the picture)
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !fit) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const z = zoomRef.current;
+      const next = Math.min(MAX_ZOOM, Math.max(1, z * (e.deltaY < 0 ? 1.25 : 0.8)));
+      if (next === z) return;
+      const r = view.getBoundingClientRect();
+      const px = e.clientX - r.left;
+      const py = e.clientY - r.top;
+      anchor.current = {
+        fx: (view.scrollLeft + px) / (fit.w * z),
+        fy: (view.scrollTop + py) / (fit.h * z),
+        px,
+        py,
+      };
+      zoomRef.current = next;
+      setZoom(next);
+    };
+    view.addEventListener("wheel", onWheel, { passive: false });
+    return () => view.removeEventListener("wheel", onWheel);
+  }, [fit]);
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    const a = anchor.current;
+    if (!view || !fit) return;
+    anchor.current = null;
+    if (a) {
+      view.scrollLeft = a.fx * fit.w * zoom - a.px;
+      view.scrollTop = a.fy * fit.h * zoom - a.py;
+    }
+  }, [zoom, fit]);
+
   // --- drawing the frame on the picture ---
+  /** The pointer on the picture, full-size px. */
   const local = (e: React.PointerEvent) => {
-    const r = imgRef.current!.getBoundingClientRect();
-    return { x: Math.min(Math.max(e.clientX - r.left, 0), r.width), y: Math.min(Math.max(e.clientY - r.top, 0), r.height) };
+    const img = imgRef.current!;
+    const r = img.getBoundingClientRect();
+    const k = img.naturalWidth / r.width;
+    return {
+      x: Math.min(Math.max((e.clientX - r.left) * k, 0), img.naturalWidth),
+      y: Math.min(Math.max((e.clientY - r.top) * k, 0), img.naturalHeight),
+    };
   };
   const frameDown = (e: React.PointerEvent) => {
+    const view = viewRef.current;
     if (!imgRef.current || busy) return;
+    // the middle button moves the zoomed picture
+    if (e.button === 1) {
+      e.preventDefault();
+      if (!view) return;
+      (e.target as Element).setPointerCapture(e.pointerId);
+      pan.current = { x: e.clientX, y: e.clientY, left: view.scrollLeft, top: view.scrollTop };
+      return;
+    }
+    if (e.button !== 0) return;
     (e.target as Element).setPointerCapture(e.pointerId);
     const p = local(e);
     setDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y });
   };
   const frameMove = (e: React.PointerEvent) => {
+    const view = viewRef.current;
+    if (pan.current && view) {
+      view.scrollLeft = pan.current.left - (e.clientX - pan.current.x);
+      view.scrollTop = pan.current.top - (e.clientY - pan.current.y);
+      return;
+    }
     if (!drag) return;
     const p = local(e);
     setDrag({ ...drag, x1: p.x, y1: p.y });
   };
   const frameUp = () => {
+    if (pan.current) {
+      pan.current = null;
+      return;
+    }
     const img = imgRef.current;
     if (!drag || !img) return;
     setDrag(null);
-    const r = img.getBoundingClientRect();
-    const k = img.naturalWidth / r.width;
+    // at least 8 px on screen
+    const k = img.naturalWidth / img.getBoundingClientRect().width;
     const [x0, x1] = [Math.min(drag.x0, drag.x1), Math.max(drag.x0, drag.x1)];
     const [y0, y1] = [Math.min(drag.y0, drag.y1), Math.max(drag.y0, drag.y1)];
-    if (x1 - x0 < 8 || y1 - y0 < 8) return;
-    const x = Math.round(x0 * k);
-    const y = Math.round(y0 * k);
+    if (x1 - x0 < 8 * k || y1 - y0 < 8 * k) return;
+    const x = Math.round(x0);
+    const y = Math.round(y0);
     void takeFrame({
       x,
       y,
-      w: Math.min(Math.round((x1 - x0) * k), img.naturalWidth - x),
-      h: Math.min(Math.round((y1 - y0) * k), img.naturalHeight - y),
+      w: Math.min(Math.round(x1 - x0), img.naturalWidth - x),
+      h: Math.min(Math.round(y1 - y0), img.naturalHeight - y),
     });
   };
+  // the frame being drawn, on screen (px over the zoomed picture)
+  const shown = (() => {
+    const img = imgRef.current;
+    if (!drag || !img || !fit || !img.naturalWidth) return null;
+    const k = (fit.w * zoom) / img.naturalWidth;
+    return {
+      left: Math.min(drag.x0, drag.x1) * k,
+      top: Math.min(drag.y0, drag.y1) * k,
+      width: Math.abs(drag.x1 - drag.x0) * k,
+      height: Math.abs(drag.y1 - drag.y0) * k,
+    };
+  })();
 
   // --- painting on the mark ---
   const paintAt = (e: React.PointerEvent) => {
@@ -355,27 +467,62 @@ export function WatermarkMark({ rewardId, onChange }: { rewardId: number; onChan
       {tools}
       {err && <p className={cn("px-3 py-2 text-xs text-rose-200", dlg.box)}>{err}</p>}
       {/* 2. the frame around the mark */}
-      <div className={cn(frame && "hidden")}>
-        <p className="mb-2 text-sm text-zinc-300">{t("Draw a frame around the watermark.")}</p>
-        <div className="relative mx-auto w-fit touch-none select-none" onPointerDown={frameDown} onPointerMove={frameMove} onPointerUp={frameUp} onPointerCancel={() => setDrag(null)}>
-          <img
-            ref={imgRef}
-            src={mediaUrl(ref)}
-            alt=""
-            draggable={false}
-            className="block max-h-[56vh] w-auto cursor-crosshair"
-          />
-          {drag && (
-            <div
-              className="pointer-events-none absolute border-2 border-dashed border-brand-300 bg-brand-400/10"
-              style={{
-                left: Math.min(drag.x0, drag.x1),
-                top: Math.min(drag.y0, drag.y1),
-                width: Math.abs(drag.x1 - drag.x0),
-                height: Math.abs(drag.y1 - drag.y0),
-              }}
-            />
-          )}
+      <div ref={boxRef} className={cn(frame && "hidden")}>
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <p className="text-sm text-zinc-300">{t("Draw a frame around the watermark.")}</p>
+          <p className="flex items-center gap-2 text-xs text-zinc-500">
+            {zoom > 1 ? (
+              <>
+                <span className="tabular-nums">{tf("Zoom {n} %", { n: Math.round(zoom * 100) })}</span>
+                <button
+                  onClick={() => setZoom(1)}
+                  className={cn("flex items-center gap-1 px-2 py-0.5 text-xs", dlg.control)}
+                  title={t("Back to the whole picture")}
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                  {t("Whole picture")}
+                </button>
+              </>
+            ) : (
+              t("Ctrl + mouse wheel zooms in, the middle mouse button moves the picture.")
+            )}
+          </p>
+        </div>
+        <div className="relative mx-auto w-fit">
+          <div
+            ref={viewRef}
+            className={cn("touch-none select-none", zoom > 1 ? "overflow-auto" : "overflow-hidden")}
+            style={fit ? { width: fit.w, height: fit.h } : undefined}
+            onPointerDown={frameDown}
+            onPointerMove={frameMove}
+            onPointerUp={frameUp}
+            onPointerCancel={() => {
+              setDrag(null);
+              pan.current = null;
+            }}
+            onMouseDown={(e) => {
+              // no autoscroll on the middle button: it moves the picture here
+              if (e.button === 1) e.preventDefault();
+            }}
+            onAuxClick={(e) => e.preventDefault()}
+          >
+            <div className="relative" style={fit ? { width: fit.w * zoom, height: fit.h * zoom } : undefined}>
+              <img
+                ref={imgRef}
+                src={mediaUrl(ref)}
+                alt=""
+                draggable={false}
+                onLoad={measure}
+                className={cn("block cursor-crosshair", fit ? "h-full w-full" : "max-h-[56vh] w-auto")}
+              />
+              {shown && (
+                <div
+                  className="pointer-events-none absolute border-2 border-dashed border-brand-300 bg-brand-400/10"
+                  style={shown}
+                />
+              )}
+            </div>
+          </div>
           {busy && (
             <div className="absolute inset-0 grid place-items-center bg-black/40">
               <Loader2 className={cn("h-6 w-6 animate-spin", dlg.accentText)} />
