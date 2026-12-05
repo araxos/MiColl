@@ -359,6 +359,8 @@ export const dict: Dict = {
   "No": "否",
   "Automatic": "自动",
   "Changed back: {names}": "已恢复：{names}",
+  "Found again": "已重新找到",
+  "Back on the old paths: {names}": "已回到原路径：{names}",
   "Couldn’t rename": "无法重命名",
   "Crop & set": "裁剪并设置",
   "Creator cover": "创作者封面",

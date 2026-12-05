@@ -224,6 +224,8 @@ pub fn undoable(r: &Row) -> bool {
         ("move", "reward") => all(&|i| i.id.is_some() && i.back.is_some() && i.from.is_some() && i.to.is_some()),
         ("move", "image") => all(&|i| i.back.is_some() && i.into.is_some() && i.from.is_some() && i.to.is_some()),
         ("import", "reward") => all(&|i| i.id.is_some() && i.from.is_some()),
+        // things found again on a picture renamed outside (fileprint.rs)
+        ("relink", "image") => all(&|i| i.from.is_some() && i.to.is_some()),
         // tier, extra, partial, status, notes, covers
         ("mark", "reward" | "period" | "artist") => {
             all(&|i| i.id.is_some() && i.field.is_some() && i.before.is_some() && i.after.is_some())

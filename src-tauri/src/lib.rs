@@ -14,6 +14,7 @@ mod indexer;
 mod organize;
 mod portable_update;
 mod prints;
+mod fileprint;
 mod props;
 mod diffusion;
 mod screensaver;
@@ -1031,6 +1032,7 @@ async fn rescan(app: AppHandle, db: State<'_, Db>) -> Result<ScanSummary, String
     progress(planned, planned, "");
     // fix user thumbnails whose file was moved/renamed
     let _ = db::repair_missing_previews(&conn);
+    reattach_moved(&app, &conn);
     Ok(total)
 }
 
@@ -1066,6 +1068,7 @@ async fn rescan_collection(app: AppHandle, db: State<'_, Db>) -> Result<ScanSumm
     let summary = indexer::commit_cancellable(&conn, &plan, &progress).map_err(map_err)?;
     // fix user thumbnails whose file was moved/renamed
     let _ = db::repair_missing_previews(&conn);
+    reattach_moved(&app, &conn);
     // a creator dragged into/out of the graveyard folder in Explorer: follow the disk
     // (not after a stop: the creators that weren't read yet would look empty)
     if !summary.cancelled {
@@ -1164,7 +1167,31 @@ async fn rescan_artist(
     }
     let summary = indexer::commit_cancellable(&conn, &plan, &progress).map_err(map_err)?;
     let _ = db::repair_missing_previews(&conn);
+    reattach_moved(&app, &conn);
     Ok(summary)
+}
+
+/// After a rescan: the versions, favourites, collections and sets of pictures renamed or
+/// moved outside MiColl go back onto them (fileprint.rs: only when sure, nothing is
+/// deleted). In the history, so it can be undone.
+fn reattach_moved(app: &AppHandle, conn: &rusqlite::Connection) {
+    let key = session_key(&app.state::<DekState>());
+    match fileprint::reattach(conn, key) {
+        Ok(moves) => {
+            // (a history row keeps 300 items: more are several rows, each undone whole)
+            for part in moves.chunks(300) {
+                let items = part
+                    .iter()
+                    .map(|(old, new)| history::Item::moved(file_name_of(new), old.clone(), new.clone()))
+                    .collect();
+                history::log(
+                    conn,
+                    history::Entry { action: "relink", kind: "image", artist: None, place: None, files: history::Files::None, items },
+                );
+            }
+        }
+        Err(e) => crate::elog!("micoll: reattaching moved pictures skipped: {e}"),
+    }
 }
 
 /// Re-read one reward's folder (its "Reload"): files, cover and count.
@@ -1983,14 +2010,13 @@ fn managed_artist_dir(
     dir.join(sanitize_name(name))
 }
 
-/// Update all saved paths under old to new after a move.
-/// old gets a trailing separator so "Aurora" doesn't also match "Aurora Vale".
-/// Both separators. sd_origin and the root rows aren't covered by relink_prefix, so they're
-/// here.
+/// Update all saved paths under old to new after a move (db::relink_folder: "Aurora"
+/// doesn't also match "Aurora Vale"). sd_origin and the root rows aren't covered by it,
+/// so they're here.
 fn relink_dir(conn: &rusqlite::Connection, old: &str, new: &str) -> rusqlite::Result<()> {
+    db::relink_folder(conn, old, new)?;
     for sep in ["\\", "/"] {
         let (o, n) = (format!("{old}{sep}"), format!("{new}{sep}"));
-        db::relink_prefix(conn, &o, &n)?;
         conn.execute(
             "UPDATE rewards SET sd_origin = ?2 || substr(sd_origin, length(?1)+1) \
              WHERE substr(sd_origin,1,length(?1)) = ?1",
@@ -2004,7 +2030,6 @@ fn relink_dir(conn: &rusqlite::Connection, old: &str, new: &str) -> rusqlite::Re
     }
     // the folder itself where it's saved as its own path
     conn.execute("UPDATE OR IGNORE roots SET path = ?2 WHERE path = ?1", rusqlite::params![old, new])?;
-    conn.execute("UPDATE rewards SET folder_path = ?2 WHERE folder_path = ?1", rusqlite::params![old, new])?;
     Ok(())
 }
 
@@ -3315,6 +3340,16 @@ async fn move_rewards(
     Ok(count)
 }
 
+/// Drop the image rows of these rewards, keeping their versions: their files were moved
+/// and are indexed again where they are now (db::delete_rewards would delete the versions
+/// of what it still finds in them).
+fn forget_image_rows(conn: &rusqlite::Connection, reward_ids: &[i64]) -> rusqlite::Result<()> {
+    for id in reward_ids {
+        conn.execute("DELETE FROM images WHERE reward_id = ?1", rusqlite::params![id])?;
+    }
+    Ok(())
+}
+
 /// Move media files into another reward's folder and re-index the affected rewards.
 /// Returns how many moved.
 #[tauri::command]
@@ -3377,9 +3412,12 @@ async fn move_images(
         .map_err(|e| e.to_string())?;
     let count = moved.len() as u32;
 
-    // re-index every changed reward and update previews/covers of moved files
+    // every path of a moved file (versions, favourites, covers …), then re-index the rewards
     {
         let conn = db.conn();
+        for (old, new) in &moved {
+            db::relink_exact(&conn, old, new).map_err(map_err)?;
+        }
         let mut affected: Vec<i64> = srcs.iter().map(|(_, rid)| *rid).collect();
         affected.push(dest_reward_id);
         affected.sort_unstable();
@@ -3397,9 +3435,6 @@ async fn move_images(
                         .map_err(map_err)?;
                 }
             }
-        }
-        for (old, new) in &moved {
-            db::remap_preview_exact(&conn, old, new).map_err(map_err)?;
         }
         let (artist, place) = reward_place(&conn, dest_reward_id);
         let items = moved
@@ -3524,33 +3559,15 @@ async fn merge_rewards(
 
         {
             let conn = db.conn();
-            // update favourites + previews under each moved folder
-            for (old_prefix, new_prefix) in &moved_dirs {
-                conn.execute(
-                    "UPDATE OR REPLACE wallpaper_favs SET file_path = ?2 || substr(file_path, length(?1)+1) WHERE substr(file_path,1,length(?1)) = ?1",
-                    rusqlite::params![old_prefix, new_prefix],
-                )
-                .map_err(map_err)?;
-                conn.execute(
-                    "UPDATE OR REPLACE favorites SET file_path = ?2 || substr(file_path, length(?1)+1) WHERE substr(file_path,1,length(?1)) = ?1",
-                    rusqlite::params![old_prefix, new_prefix],
-                )
-                .map_err(map_err)?;
-                conn.execute(
-                    "UPDATE OR REPLACE collection_items SET file_path = ?2 || substr(file_path, length(?1)+1) WHERE substr(file_path,1,length(?1)) = ?1",
-                    rusqlite::params![old_prefix, new_prefix],
-                )
-                .map_err(map_err)?;
-                conn.execute(
-                    "UPDATE OR REPLACE wall_set_items SET file_path = ?2 || substr(file_path, length(?1)+1) WHERE substr(file_path,1,length(?1)) = ?1",
-                    rusqlite::params![old_prefix, new_prefix],
-                )
-                .map_err(map_err)?;
-                db::remap_preview_prefix(&conn, old_prefix, new_prefix).map_err(map_err)?;
-            }
-            // delete the merged rewards
             let src_ids: Vec<i64> = sources.iter().map(|(id, _)| *id).collect();
+            // their files are in the target now: the rows go without their versions (the
+            // target is indexed again below), and every path under each moved folder moves
+            forget_image_rows(&conn, &src_ids).map_err(map_err)?;
+            // the merged rewards go first (their folder path is taken by nothing then)
             db::delete_rewards(&conn, &src_ids).map_err(map_err)?;
+            for (old_prefix, new_prefix) in &moved_dirs {
+                db::relink_folder(&conn, old_prefix, new_prefix).map_err(map_err)?;
+            }
             // re-index the target so the subfolder's media is attached
             let (images, cover) = indexer::collect_reward_images(&dest_dir);
             db::set_reward_content(&conn, dest_reward_id, &dest_dir.to_string_lossy(), cover.as_deref(), &images)
@@ -3613,32 +3630,14 @@ async fn merge_rewards(
 
     {
         let conn = db.conn();
-        // update favourites + previews of moved files
+        let src_ids: Vec<i64> = sources.iter().map(|(id, _)| *id).collect();
+        // the moved files' rows go without their versions (the target is indexed again
+        // below), and every path of a moved file moves
+        forget_image_rows(&conn, &src_ids).map_err(map_err)?;
         for (old, new) in &moved {
-            conn.execute(
-                "UPDATE OR REPLACE wallpaper_favs SET file_path = ?2 WHERE file_path = ?1",
-                rusqlite::params![old, new],
-            )
-            .map_err(map_err)?;
-            conn.execute(
-                "UPDATE OR REPLACE favorites SET file_path = ?2 WHERE file_path = ?1",
-                rusqlite::params![old, new],
-            )
-            .map_err(map_err)?;
-            conn.execute(
-                "UPDATE OR REPLACE collection_items SET file_path = ?2 WHERE file_path = ?1",
-                rusqlite::params![old, new],
-            )
-            .map_err(map_err)?;
-            conn.execute(
-                "UPDATE OR REPLACE wall_set_items SET file_path = ?2 WHERE file_path = ?1",
-                rusqlite::params![old, new],
-            )
-            .map_err(map_err)?;
-            db::remap_preview_exact(&conn, old, new).map_err(map_err)?;
+            db::relink_exact(&conn, old, new).map_err(map_err)?;
         }
         // delete the now empty rewards
-        let src_ids: Vec<i64> = sources.iter().map(|(id, _)| *id).collect();
         db::delete_rewards(&conn, &src_ids).map_err(map_err)?;
         // re-index the target (images, cover, count)
         let (images, cover) = indexer::collect_reward_images(&dest_dir);
@@ -5858,7 +5857,7 @@ async fn move_collection(app: AppHandle, db: State<'_, Db>, new_root: String) ->
     let conn = db.conn();
     let old_prefix = old_managed.to_string_lossy().to_string();
     let new_prefix = new_managed.to_string_lossy().to_string();
-    let images = db::relink_prefix(&conn, &old_prefix, &new_prefix).map_err(map_err)?;
+    let images = db::relink_folder(&conn, &old_prefix, &new_prefix).map_err(map_err)?;
 
     // sd_origin is a local folder too, so update it here
     // (relink_prefix doesn't touch it, it also runs during transports)
@@ -6151,7 +6150,7 @@ fn rename_artist_in(
             }
             if old_s != new_s {
                 move_tree(&old_dir, &new_dir).map_err(map_err)?;
-                db::relink_prefix(conn, &old_s, &new_s).map_err(map_err)?;
+                relink_dir(conn, &old_s, &new_s).map_err(map_err)?;
                 allow_asset_dir(app, &new_s);
                 moved_dir = Some((old_s, new_s));
             }
@@ -7066,7 +7065,7 @@ fn undo_history_run(
                 if !move_file_checked(std::path::Path::new(to), std::path::Path::new(from)) {
                     return Err(changed(&it.name));
                 }
-                db::remap_preview_exact(&conn, to, from).map_err(map_err)?;
+                db::relink_exact(&conn, to, from).map_err(map_err)?;
                 rewards.push(it.back.unwrap_or_default());
                 rewards.push(it.into.unwrap_or_default());
             }
@@ -7074,6 +7073,12 @@ fn undo_history_run(
         }
         ("delete", _) => {
             undo_delete(&app, &conn, &row)?;
+        }
+        ("relink", _) => {
+            // back onto the old paths (and not found again by the next rescan)
+            let moves: Vec<(String, String)> =
+                row.items.iter().filter_map(|i| Some((i.from.clone()?, i.to.clone()?))).collect();
+            fileprint::undo(&conn, &moves).map_err(map_err)?;
         }
         ("import", "reward") => {
             undo_import(&app, &conn, &row, key)?;
@@ -14136,6 +14141,8 @@ pub fn run() {
                     ("New window", "--new-window"),
                 ]);
             }
+            // fingerprints of the pictures something hangs on, noted in the background
+            fileprint::start(app.handle().clone());
             // a cache that grew past its limit while MiColl was closed (or under an
             // older build without one) shrinks in the background
             if let Ok(cache) = app_cache(app) {

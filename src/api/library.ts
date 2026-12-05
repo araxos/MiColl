@@ -1796,7 +1796,7 @@ export interface HistoryRow {
   id: number;
   /** UTC "YYYY-MM-DD HH:MM:SS" */
   at: string;
-  action: "delete" | "move" | "rename" | "merge" | "trash" | "import" | "phone" | "mark";
+  action: "delete" | "move" | "rename" | "merge" | "trash" | "import" | "phone" | "mark" | "relink";
   kind: string;
   artist: string | null;
   place: string | null;

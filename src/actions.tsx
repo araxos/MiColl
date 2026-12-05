@@ -1010,6 +1010,8 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
                   ? tf("What the phone sent is gone again: {names}", { names })
                 : done.action === "mark"
                   ? tf("Changed back: {names}", { names })
+                : done.action === "relink"
+                  ? tf("Back on the old paths: {names}", { names })
                 : tf("Moved back: {names}", { names }),
       });
       return true;

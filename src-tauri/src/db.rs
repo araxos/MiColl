@@ -479,7 +479,7 @@ pub fn restore_into(
     Ok(keep)
 }
 
-fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         r#"
         CREATE TABLE IF NOT EXISTS settings (
@@ -828,6 +828,16 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         "UPDATE platform_no_dates SET release_style = CASE WHEN no_dates = 1 THEN 'none' ELSE 'monthly' END
          WHERE release_style IS NULL",
         [],
+    )?;
+    // fingerprints of the pictures something hangs on (fileprint.rs): their things come
+    // back after a rename in the Explorer. stay = an undone reattach, not found again.
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS file_prints (
+             path TEXT PRIMARY KEY,
+             size INTEGER NOT NULL,
+             hash TEXT NOT NULL,
+             stay INTEGER NOT NULL DEFAULT 0
+         );",
     )?;
     // achievements (achievements.rs), last: it counts versions saved before it came
     crate::achievements::ensure_tables(conn)?;
@@ -2758,8 +2768,8 @@ pub fn insert_empty_reward(
     )
 }
 
-/// Move a reward to another period + folder and update its image paths and cover.
-/// The folder was already moved on disk.
+/// Move a reward to another period + folder, and every path in it (files, cover,
+/// versions, favourites, collections, sets, previews). The folder was already moved on disk.
 pub fn move_reward(
     conn: &Connection,
     id: i64,
@@ -2772,111 +2782,95 @@ pub fn move_reward(
         "DELETE FROM rewards WHERE folder_path = ?1 AND id <> ?2",
         params![new_folder, id],
     )?;
-    let mut rows: Vec<(i64, String)> = Vec::new();
-    {
-        let mut stmt = conn.prepare("SELECT id, file_path FROM images WHERE reward_id = ?1")?;
-        let it = stmt.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        for x in it {
-            rows.push(x?);
-        }
-    }
-    for (img_id, fp) in rows {
-        if let Some(rest) = fp.strip_prefix(old_folder) {
-            let new_fp = format!("{}{}", new_folder, rest);
-            conn.execute("UPDATE images SET file_path = ?2 WHERE id = ?1", params![img_id, new_fp])?;
-        }
-    }
-    let cover: Option<String> = conn
-        .query_row("SELECT cover_image FROM rewards WHERE id = ?1", params![id], |r| {
-            r.get::<_, Option<String>>(0)
-        })
-        .optional()?
-        .flatten();
-    let new_cover = cover.map(|c| match c.strip_prefix(old_folder) {
-        Some(rest) => format!("{}{}", new_folder, rest),
-        None => c,
-    });
+    relink_folder(conn, old_folder, new_folder)?;
     conn.execute(
-        "UPDATE rewards SET period_id = ?2, folder_path = ?3, cover_image = ?4 WHERE id = ?1",
-        params![id, dest_period_id, new_folder, new_cover],
+        "UPDATE rewards SET period_id = ?2, folder_path = ?3 WHERE id = ?1",
+        params![id, dest_period_id, new_folder],
     )?;
-    // update previews/covers that pointed into the old folder
-    remap_preview_prefix(conn, old_folder, new_folder)?;
-    // keep favourites (by path) pointing at the moved files
-    conn.execute(
-        "UPDATE OR REPLACE wallpaper_favs SET file_path = ?2 || substr(file_path, length(?1)+1) WHERE substr(file_path,1,length(?1)) = ?1",
-        params![old_folder, new_folder],
-    )?;
-    conn.execute(
-        "UPDATE OR REPLACE favorites SET file_path = ?2 || substr(file_path, length(?1)+1) WHERE substr(file_path,1,length(?1)) = ?1",
-        params![old_folder, new_folder],
-    )?;
-    conn.execute(
-        "UPDATE OR REPLACE collection_items SET file_path = ?2 || substr(file_path, length(?1)+1) WHERE substr(file_path,1,length(?1)) = ?1",
-        params![old_folder, new_folder],
-    )?;
-    conn.execute(
-        "UPDATE OR REPLACE wall_set_items SET file_path = ?2 || substr(file_path, length(?1)+1) WHERE substr(file_path,1,length(?1)) = ?1",
-        params![old_folder, new_folder],
-    )?;
-    // keep edit versions attached
-    remap_versions_prefix(conn, old_folder, new_folder)?;
     Ok(())
 }
 
-/// After a folder move: update previews/covers under old_folder to new_folder.
-pub fn remap_preview_prefix(conn: &Connection, old_folder: &str, new_folder: &str) -> rusqlite::Result<()> {
-    for sql in [
-        "UPDATE artists SET preview_image = ?2 || substr(preview_image, length(?1)+1) WHERE substr(preview_image,1,length(?1)) = ?1",
-        "UPDATE periods SET preview_image = ?2 || substr(preview_image, length(?1)+1) WHERE substr(preview_image,1,length(?1)) = ?1",
-        "UPDATE rewards SET cover_image = ?2 || substr(cover_image, length(?1)+1) WHERE substr(cover_image,1,length(?1)) = ?1",
-        "UPDATE OR REPLACE artist_cover_history SET image = ?2 || substr(image, length(?1)+1) WHERE substr(image,1,length(?1)) = ?1",
-    ] {
-        conn.execute(sql, params![old_folder, new_folder])?;
-    }
-    Ok(())
-}
-
-/// Same for one moved file.
-pub fn remap_preview_exact(conn: &Connection, old_path: &str, new_path: &str) -> rusqlite::Result<()> {
-    for sql in [
-        "UPDATE artists SET preview_image = ?2 WHERE preview_image = ?1",
-        "UPDATE periods SET preview_image = ?2 WHERE preview_image = ?1",
-        "UPDATE rewards SET cover_image = ?2 WHERE cover_image = ?1",
-        "UPDATE OR REPLACE artist_cover_history SET image = ?2 WHERE image = ?1",
-    ] {
-        conn.execute(sql, params![old_path, new_path])?;
-    }
-    Ok(())
-}
+/// Every column that holds the path of a library file or folder: (table, column, how a
+/// clash is handled). "OR REPLACE" where the path is (part of) the row's key, so a file
+/// that is a favourite twice stays one once. relink_prefix and relink_exact update all of
+/// them: a path that changes anywhere (rename, move, merge, MiSD) keeps its versions,
+/// favourites, collections, sets and covers.
+///
+/// Not here: image_versions.file_path (the version's own file, in the app data),
+/// periods.folder_path (a key, not a path), rewards.sd_origin and roots.path (relink_dir
+/// takes them, a MiSD transport must not), history (the log of what happened).
+pub(crate) const PATH_COLUMNS: &[(&str, &str, &str)] = &[
+    ("images", "file_path", ""),
+    ("image_versions", "orig_path", ""),
+    ("image_active_version", "orig_path", "OR REPLACE"),
+    ("favorites", "file_path", "OR REPLACE"),
+    ("wallpaper_favs", "file_path", "OR REPLACE"),
+    ("collection_items", "file_path", "OR REPLACE"),
+    ("wall_set_items", "file_path", "OR REPLACE"),
+    ("artist_cover_history", "image", "OR REPLACE"),
+    ("artists", "preview_image", ""),
+    ("periods", "preview_image", ""),
+    ("rewards", "cover_image", ""),
+    ("rewards", "folder_path", ""),
+    // backup paths on the disk need the new drive letter too
+    ("rewards", "sd_backup_path", ""),
+    // the fingerprint goes along, so the picture is still known after the next rename
+    ("file_prints", "path", "OR REPLACE"),
+];
 
 /// Re-link a moved folder: replace old_prefix with new_prefix in all saved paths
-/// (images, reward folders, covers, previews). Period folder_path is a key, not a path.
-/// Returns how many image rows changed.
+/// (PATH_COLUMNS). The prefix is taken as it is ("C:\a\Ann" also matches "C:\a\Anna";
+/// relink_folder doesn't). Returns how many image rows changed.
 pub fn relink_prefix(conn: &Connection, old_prefix: &str, new_prefix: &str) -> rusqlite::Result<u32> {
-    let images = conn.execute(
-        "UPDATE images SET file_path = ?2 || substr(file_path, length(?1)+1) \
-         WHERE substr(file_path,1,length(?1)) = ?1",
-        params![old_prefix, new_prefix],
-    )?;
-    for sql in [
-        "UPDATE rewards SET folder_path = ?2 || substr(folder_path, length(?1)+1) WHERE substr(folder_path,1,length(?1)) = ?1",
-        "UPDATE rewards SET cover_image = ?2 || substr(cover_image, length(?1)+1) WHERE substr(cover_image,1,length(?1)) = ?1",
-        // backup paths on the disk need the new drive letter too
-        "UPDATE rewards SET sd_backup_path = ?2 || substr(sd_backup_path, length(?1)+1) WHERE substr(sd_backup_path,1,length(?1)) = ?1",
-        "UPDATE periods SET preview_image = ?2 || substr(preview_image, length(?1)+1) WHERE substr(preview_image,1,length(?1)) = ?1",
-        "UPDATE artists SET preview_image = ?2 || substr(preview_image, length(?1)+1) WHERE substr(preview_image,1,length(?1)) = ?1",
-        "UPDATE OR REPLACE artist_cover_history SET image = ?2 || substr(image, length(?1)+1) WHERE substr(image,1,length(?1)) = ?1",
-        "UPDATE OR REPLACE wallpaper_favs SET file_path = ?2 || substr(file_path, length(?1)+1) WHERE substr(file_path,1,length(?1)) = ?1",
-        "UPDATE OR REPLACE favorites SET file_path = ?2 || substr(file_path, length(?1)+1) WHERE substr(file_path,1,length(?1)) = ?1",
-        "UPDATE OR REPLACE collection_items SET file_path = ?2 || substr(file_path, length(?1)+1) WHERE substr(file_path,1,length(?1)) = ?1",
-        "UPDATE OR REPLACE wall_set_items SET file_path = ?2 || substr(file_path, length(?1)+1) WHERE substr(file_path,1,length(?1)) = ?1",
-    ] {
-        conn.execute(sql, params![old_prefix, new_prefix])?;
+    let mut images = 0;
+    for (table, col, clash) in PATH_COLUMNS {
+        let n = conn.execute(
+            &format!(
+                "UPDATE {clash} {table} SET {col} = ?2 || substr({col}, length(?1)+1) \
+                 WHERE substr({col},1,length(?1)) = ?1"
+            ),
+            params![old_prefix, new_prefix],
+        )?;
+        if *table == "images" {
+            images = n;
+        }
     }
-    // edit versions are keyed by path too
-    remap_versions_prefix(conn, old_prefix, new_prefix)?;
     Ok(images as u32)
+}
+
+/// One file (or folder) renamed or moved: its path in all PATH_COLUMNS.
+pub fn relink_exact(conn: &Connection, old_path: &str, new_path: &str) -> rusqlite::Result<()> {
+    if old_path == new_path || old_path.is_empty() {
+        return Ok(());
+    }
+    for (table, col, clash) in PATH_COLUMNS {
+        conn.execute(
+            &format!("UPDATE {clash} {table} SET {col} = ?2 WHERE {col} = ?1"),
+            params![old_path, new_path],
+        )?;
+    }
+    Ok(())
+}
+
+/// A folder renamed or moved: the folder itself and everything under it (both
+/// separators), never a neighbour whose name only starts the same ("Ann" / "Anna").
+/// Returns how many image rows changed.
+pub fn relink_folder(conn: &Connection, old_folder: &str, new_folder: &str) -> rusqlite::Result<u32> {
+    let bare = |p: &str| {
+        let t = p.trim_end_matches(['\\', '/']);
+        if t.is_empty() { p.to_string() } else { t.to_string() }
+    };
+    let (old, new) = (bare(old_folder), bare(new_folder));
+    // (an empty one would be the start of every path)
+    if old == new || old.is_empty() {
+        return Ok(0);
+    }
+    relink_exact(conn, &old, &new)?;
+    let mut images = 0;
+    for sep in ["\\", "/"] {
+        images += relink_prefix(conn, &format!("{old}{sep}"), &format!("{new}{sep}"))?;
+    }
+    Ok(images)
 }
 
 /// All media files of one creator's OWN rewards (no borrowed collabs, their files
@@ -2904,13 +2898,13 @@ pub fn all_own_image_paths(conn: &Connection) -> rusqlite::Result<Vec<(i64, Stri
 }
 
 /// Delete image rows by id (health "prune missing").
+/// Their favourites, collection and set entries go too. Their edited versions stay: the
+/// picture may only have been renamed or moved outside MiColl, and the next rescan finds
+/// it again by its fingerprint (fileprint.rs) with the versions on it.
 pub fn delete_images_by_ids(conn: &Connection, ids: &[i64]) -> rusqlite::Result<u32> {
     let mut n = 0u32;
     for id in ids {
-        // remove favourites and versions of these paths first
-        let orig: Option<String> = conn
-            .query_row("SELECT file_path FROM images WHERE id = ?1", params![id], |r| r.get(0))
-            .optional()?;
+        // remove favourites first (the versions stay, see above)
         conn.execute(
             "DELETE FROM wallpaper_favs WHERE file_path IN (SELECT file_path FROM images WHERE id = ?1)",
             params![id],
@@ -2927,9 +2921,6 @@ pub fn delete_images_by_ids(conn: &Connection, ids: &[i64]) -> rusqlite::Result<
             "DELETE FROM wall_set_items WHERE file_path IN (SELECT file_path FROM images WHERE id = ?1)",
             params![id],
         )?;
-        if let Some(p) = orig {
-            delete_versions_for_orig_paths(conn, &[p])?;
-        }
         n += conn.execute("DELETE FROM images WHERE id = ?1", params![id])? as u32;
     }
     Ok(n)
@@ -3055,8 +3046,8 @@ pub fn reward_title_folder(conn: &Connection, id: i64) -> rusqlite::Result<Optio
     .optional()
 }
 
-/// Save a reward rename: title + folder and update the image paths and cover.
-/// The folder was already renamed on disk.
+/// Save a reward rename: title + folder, and every path in it (files, cover, versions,
+/// favourites, collections, sets, previews). The folder was already renamed on disk.
 pub fn apply_reward_rename(
     conn: &Connection,
     id: i64,
@@ -3064,33 +3055,10 @@ pub fn apply_reward_rename(
     old_folder: &str,
     new_folder: &str,
 ) -> rusqlite::Result<()> {
-    let mut rows: Vec<(i64, String)> = Vec::new();
-    {
-        let mut stmt = conn.prepare("SELECT id, file_path FROM images WHERE reward_id = ?1")?;
-        let it = stmt.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        for x in it {
-            rows.push(x?);
-        }
-    }
-    for (img_id, fp) in rows {
-        if let Some(rest) = fp.strip_prefix(old_folder) {
-            let new_fp = format!("{}{}", new_folder, rest);
-            conn.execute("UPDATE images SET file_path = ?2 WHERE id = ?1", params![img_id, new_fp])?;
-        }
-    }
-    let cover: Option<String> = conn
-        .query_row("SELECT cover_image FROM rewards WHERE id = ?1", params![id], |r| {
-            r.get::<_, Option<String>>(0)
-        })
-        .optional()?
-        .flatten();
-    let new_cover = cover.map(|c| match c.strip_prefix(old_folder) {
-        Some(rest) => format!("{}{}", new_folder, rest),
-        None => c,
-    });
+    relink_folder(conn, old_folder, new_folder)?;
     conn.execute(
-        "UPDATE rewards SET title = ?2, folder_path = ?3, cover_image = ?4 WHERE id = ?1",
-        params![id, new_title, new_folder, new_cover],
+        "UPDATE rewards SET title = ?2, folder_path = ?3 WHERE id = ?1",
+        params![id, new_title, new_folder],
     )?;
     Ok(())
 }
@@ -3105,7 +3073,8 @@ pub fn image_row(conn: &Connection, id: i64) -> rusqlite::Result<Option<(String,
     .optional()
 }
 
-/// Save an image rename (file already renamed), update the cover if it pointed at it.
+/// Save an image rename (file already renamed): its path everywhere (versions,
+/// favourites, collections, sets, covers, previews) and its name.
 pub fn apply_image_rename(
     conn: &Connection,
     id: i64,
@@ -3113,30 +3082,10 @@ pub fn apply_image_rename(
     new_path: &str,
     new_rel: &str,
 ) -> rusqlite::Result<()> {
+    relink_exact(conn, old_path, new_path)?;
     conn.execute(
         "UPDATE images SET file_path = ?2, rel_name = ?3 WHERE id = ?1",
         params![id, new_path, new_rel],
-    )?;
-    conn.execute(
-        "UPDATE rewards SET cover_image = ?2 WHERE cover_image = ?1",
-        params![old_path, new_path],
-    )?;
-    // keep favourites pointing at the renamed file
-    conn.execute(
-        "UPDATE OR REPLACE wallpaper_favs SET file_path = ?2 WHERE file_path = ?1",
-        params![old_path, new_path],
-    )?;
-    conn.execute(
-        "UPDATE OR REPLACE favorites SET file_path = ?2 WHERE file_path = ?1",
-        params![old_path, new_path],
-    )?;
-    conn.execute(
-        "UPDATE OR REPLACE collection_items SET file_path = ?2 WHERE file_path = ?1",
-        params![old_path, new_path],
-    )?;
-    conn.execute(
-        "UPDATE OR REPLACE wall_set_items SET file_path = ?2 WHERE file_path = ?1",
-        params![old_path, new_path],
     )?;
     Ok(())
 }
@@ -4101,17 +4050,6 @@ pub fn delete_versions_for_orig_paths(conn: &Connection, orig_paths: &[String]) 
     Ok(())
 }
 
-/// Update version keys after a folder move (like the favourites).
-pub fn remap_versions_prefix(conn: &Connection, old_prefix: &str, new_prefix: &str) -> rusqlite::Result<()> {
-    for sql in [
-        "UPDATE image_versions SET orig_path = ?2 || substr(orig_path, length(?1)+1) WHERE substr(orig_path,1,length(?1)) = ?1",
-        "UPDATE OR REPLACE image_active_version SET orig_path = ?2 || substr(orig_path, length(?1)+1) WHERE substr(orig_path,1,length(?1)) = ?1",
-    ] {
-        conn.execute(sql, params![old_prefix, new_prefix])?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4699,7 +4637,7 @@ mod tests {
         assert!(active.is_none(), "deleting the active version reverts to original");
 
         // prefix remap keeps versions after a move
-        remap_versions_prefix(&conn, "C:/lib/Artist", "D:/moved/Artist").unwrap();
+        relink_prefix(&conn, "C:/lib/Artist", "D:/moved/Artist").unwrap();
         let moved = "D:/moved/Artist/Patreon/2025/01/Reward/01.jpg";
         assert_eq!(list_image_versions(&conn, moved).unwrap().0.len(), 1);
 
@@ -5234,5 +5172,196 @@ mod tests {
             .unwrap();
         let rewards: i64 = conn.query_row("SELECT COUNT(*) FROM rewards", [], |r| r.get(0)).unwrap();
         assert_eq!((links, rewards), (0, 1), "the reward itself must survive");
+    }
+}
+
+/// Paths that change (rename, move) must change everywhere they're saved, or versions,
+/// favourites, collections, sets and covers come off their pictures.
+#[cfg(test)]
+mod relink_tests {
+    use super::*;
+
+    /// Columns that look like a path but aren't relinked here, and why.
+    const NOT_RELINKED: &[(&str, &str)] = &[
+        ("image_versions", "file_path"), // the version's own file, in the app data
+        ("periods", "folder_path"),      // a key, not a path
+        ("rewards", "sd_origin"),        // relink_dir; a MiSD transport must not touch it
+        ("roots", "path"),               // relink_dir
+    ];
+
+    fn looks_like_path(col: &str) -> bool {
+        col.ends_with("path") || col.ends_with("image") || col.ends_with("origin")
+    }
+
+    /// Every column of the schema that looks like a path is relinked, or said why not. A new
+    /// table with a path makes this fail until it's in PATH_COLUMNS (or NOT_RELINKED).
+    #[test]
+    fn every_path_column_is_relinked() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .flatten()
+            .collect();
+        let mut missing = Vec::new();
+        for t in &tables {
+            let cols: Vec<String> = conn
+                .prepare(&format!("PRAGMA table_info('{t}')"))
+                .unwrap()
+                .query_map([], |r| r.get(1))
+                .unwrap()
+                .flatten()
+                .collect();
+            for c in cols.iter().filter(|c| looks_like_path(c)) {
+                let known = PATH_COLUMNS.iter().any(|(pt, pc, _)| pt == t && pc == c)
+                    || NOT_RELINKED.iter().any(|(nt, nc)| nt == t && nc == c);
+                if !known {
+                    missing.push(format!("{t}.{c}"));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "path columns not relinked: {missing:?}");
+        // and every listed column exists
+        for (t, c, _) in PATH_COLUMNS {
+            conn.prepare(&format!("SELECT {c} FROM {t} LIMIT 0")).unwrap_or_else(|e| panic!("{t}.{c}: {e}"));
+        }
+    }
+
+    const BASE: &str = r"C:\Lib\Nora\Patreon\2026\03";
+
+    /// A reward "Beach" with one picture that is in every place a path can be, and a
+    /// neighbour "Beach set" whose name only starts the same. Returns (reward, image) ids.
+    fn library(conn: &Connection) -> (i64, i64) {
+        let folder = format!(r"{BASE}\Beach");
+        let pic = format!(r"{folder}\a.jpg");
+        let other = format!(r"{BASE}\Beach set");
+        let other_pic = format!(r"{other}\b.jpg");
+        conn.execute("INSERT INTO artists(id, name, preview_image) VALUES(1, 'Nora', ?1)", params![pic]).unwrap();
+        conn.execute(
+            "INSERT INTO periods(id, artist_id, label, folder_path, preview_image) VALUES(1, 1, '2026-03', 'key', ?1)",
+            params![pic],
+        )
+        .unwrap();
+        for (id, title, f, p) in [(1, "Beach", &folder, &pic), (2, "Beach set", &other, &other_pic)] {
+            conn.execute(
+                "INSERT INTO rewards(id, period_id, title, folder_path, cover_image, sd_backup_path) VALUES(?1, 1, ?2, ?3, ?4, ?5)",
+                params![id, title, f, p, format!(r"{f}\backup")],
+            )
+            .unwrap();
+            conn.execute("INSERT INTO images(id, reward_id, file_path) VALUES(?1, ?1, ?2)", params![id, p]).unwrap();
+            conn.execute(
+                "INSERT INTO image_versions(id, orig_path, file_path, label) VALUES(?1, ?2, ?3, 'Watermark removed')",
+                params![id, p, format!(r"C:\AppData\versions\{id}.jpg")],
+            )
+            .unwrap();
+            conn.execute("INSERT INTO image_active_version(orig_path, version_id) VALUES(?1, ?2)", params![p, id]).unwrap();
+            conn.execute("INSERT INTO favorites(file_path) VALUES(?1)", params![p]).unwrap();
+            conn.execute("INSERT INTO wallpaper_favs(file_path) VALUES(?1)", params![p]).unwrap();
+        }
+        conn.execute("INSERT INTO collections(id, name) VALUES(1, 'Best')", []).unwrap();
+        conn.execute("INSERT INTO collection_items(collection_id, file_path) VALUES(1, ?1)", params![pic]).unwrap();
+        conn.execute("INSERT INTO wall_sets(id, name) VALUES(1, 'Desk')", []).unwrap();
+        conn.execute("INSERT INTO wall_set_items(set_id, file_path) VALUES(1, ?1)", params![pic]).unwrap();
+        conn.execute("INSERT INTO artist_cover_history(artist_id, image) VALUES(1, ?1)", params![pic]).unwrap();
+        conn.execute("INSERT INTO file_prints(path, size, hash) VALUES(?1, 1, 'h')", params![pic]).unwrap();
+        (1, 1)
+    }
+
+    /// How many saved paths are `path` or under it, per column.
+    fn left(conn: &Connection, path: &str) -> Vec<(String, i64)> {
+        PATH_COLUMNS
+            .iter()
+            .map(|(t, c, _)| {
+                let n: i64 = conn
+                    .query_row(
+                        &format!(
+                            "SELECT COUNT(*) FROM {t} WHERE {c} = ?1 OR substr({c},1,length(?1)+1) = ?1 || '\\'"
+                        ),
+                        params![path],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                (format!("{t}.{c}"), n)
+            })
+            .collect()
+    }
+
+    fn fresh() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn
+    }
+
+    #[test]
+    fn a_renamed_reward_takes_everything_along_but_not_its_neighbour() {
+        let conn = fresh();
+        let (reward, _) = library(&conn);
+        let (old, new) = (format!(r"{BASE}\Beach"), format!(r"{BASE}\Shore"));
+        // the picture is in every column (else this test misses one)
+        for (col, n) in left(&conn, &old) {
+            assert!(n > 0, "the test library has nothing in {col}");
+        }
+        let neighbour = left(&conn, &format!(r"{BASE}\Beach set"));
+        apply_reward_rename(&conn, reward, "Shore", &old, &new).unwrap();
+        for (col, n) in left(&conn, &old) {
+            assert_eq!(n, 0, "{col} still has the old path");
+        }
+        assert_eq!(left(&conn, &format!(r"{BASE}\Beach set")), neighbour, "the neighbour changed");
+        let (_, active) = list_image_versions(&conn, &format!(r"{new}\a.jpg")).unwrap();
+        assert_eq!(active, Some(1), "the version is on the renamed picture");
+    }
+
+    #[test]
+    fn a_renamed_picture_takes_everything_along() {
+        let conn = fresh();
+        let (_, image) = library(&conn);
+        let (old, new) = (format!(r"{BASE}\Beach\a.jpg"), format!(r"{BASE}\Beach\c.jpg"));
+        let before: i64 = left(&conn, &old).iter().map(|x| x.1).sum();
+        apply_image_rename(&conn, image, &old, &new, "c.jpg").unwrap();
+        for (col, n) in left(&conn, &old) {
+            assert_eq!(n, 0, "{col} still has the old path");
+        }
+        let after: i64 = left(&conn, &new).iter().map(|x| x.1).sum();
+        assert_eq!(after, before, "every saved path moved along");
+        let (versions, active) = list_image_versions(&conn, &new).unwrap();
+        assert_eq!((versions.len(), active), (1, Some(1)));
+    }
+
+    /// A picture moved into another reward, of another month and platform.
+    #[test]
+    fn a_moved_picture_takes_everything_along() {
+        let conn = fresh();
+        library(&conn);
+        let old = format!(r"{BASE}\Beach\a.jpg");
+        let new = r"C:\Lib\Nora\Fansly\2025\11\Night\a.jpg".to_string();
+        let before: i64 = left(&conn, &old).iter().map(|x| x.1).sum();
+        relink_exact(&conn, &old, &new).unwrap();
+        for (col, n) in left(&conn, &old) {
+            assert_eq!(n, 0, "{col} still has the old path");
+        }
+        assert_eq!(left(&conn, &new).iter().map(|x| x.1).sum::<i64>(), before);
+    }
+
+    /// A reward moved into another month (and back, as undo does).
+    #[test]
+    fn a_moved_reward_takes_everything_along_and_back() {
+        let conn = fresh();
+        let (reward, _) = library(&conn);
+        conn.execute("INSERT INTO periods(id, artist_id, label, folder_path) VALUES(2, 1, '2026-04', 'key2')", []).unwrap();
+        let old = format!(r"{BASE}\Beach");
+        let new = r"C:\Lib\Nora\Patreon\2026\04\Beach".to_string();
+        let neighbour = left(&conn, &format!(r"{BASE}\Beach set"));
+        move_reward(&conn, reward, 2, &old, &new).unwrap();
+        for (col, n) in left(&conn, &old) {
+            assert_eq!(n, 0, "{col} still has the old path");
+        }
+        assert_eq!(left(&conn, &format!(r"{BASE}\Beach set")), neighbour, "the neighbour changed");
+        move_reward(&conn, reward, 1, &new, &old).unwrap();
+        for (col, n) in left(&conn, &old) {
+            assert!(n > 0, "{col} didn't come back");
+        }
     }
 }

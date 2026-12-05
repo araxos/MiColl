@@ -14,6 +14,7 @@ import {
   FolderInput,
   Smartphone,
   Tag,
+  Link2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -360,6 +361,8 @@ export function useHistoryText() {
             ? t("Changed")
           : r.action === "merge"
             ? t("Merged")
+          : r.action === "relink"
+            ? t("Found again")
             : t("To the Recycle Bin");
   const Icon = (r: api.HistoryRow) =>
     r.action === "phone"
@@ -374,6 +377,8 @@ export function useHistoryText() {
           ? Tag
         : r.action === "merge"
           ? Combine
+        : r.action === "relink"
+          ? Link2
           : MoveRight;
 
   /** The bold line: what it was about. */

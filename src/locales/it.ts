@@ -359,6 +359,8 @@ export const dict: Dict = {
   "No": "No",
   "Automatic": "Automatica",
   "Changed back: {names}": "Ripristinato: {names}",
+  "Found again": "Ritrovate",
+  "Back on the old paths: {names}": "Di nuovo sui vecchi percorsi: {names}",
   "Couldn’t rename": "Non è stato possibile rinominare",
   "Crop & set": "Ritaglia e imposta",
   "Creator cover": "Copertina del creator",

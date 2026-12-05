@@ -359,6 +359,8 @@ export const dict: Dict = {
   "No": "いいえ",
   "Automatic": "自動",
   "Changed back: {names}": "元に戻しました: {names}",
+  "Found again": "再検出",
+  "Back on the old paths: {names}": "元のパスに戻しました: {names}",
   "Couldn’t rename": "名前を変更できませんでした",
   "Crop & set": "切り抜いて設定",
   "Creator cover": "クリエイターの表紙",
