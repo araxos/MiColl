@@ -2633,6 +2633,8 @@ export interface TemplatePreview {
   bytes?: number;
   /** A `.orig` backup sits next to it: its covers were shrunk and can be put back. */
   hasOriginal?: boolean;
+  /** Why it can't be applied (saved anyway to fix later), null = fine. */
+  problem?: string | null;
 }
 
 /** Width of inline template covers. Full size covers made a template 78 MB. */
@@ -2642,8 +2644,13 @@ export const TEMPLATE_COVER_PX = 512;
  * Check a template's JSON, save it, return a summary. When editing, pass the old
  * file name so a rename replaces it.
  */
-export async function importTemplate(json: string, replaceFile?: string): Promise<TemplatePreview> {
-  return invoke<TemplatePreview>("import_template", { json, replaceFile: replaceFile ?? null });
+export async function importTemplate(json: string, replaceFile?: string, anyway = false): Promise<TemplatePreview> {
+  return invoke<TemplatePreview>("import_template", { json, replaceFile: replaceFile ?? null, anyway });
+}
+
+/** What keeps a template from being applied (a month twice on a platform), null = fine. */
+export async function templateProblem(json: string): Promise<string | null> {
+  return invoke<string | null>("template_problem", { json });
 }
 
 /** Import a template from a file on disk (file-picker / drag-and-drop path). */

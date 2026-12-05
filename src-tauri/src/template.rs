@@ -66,6 +66,14 @@ pub struct TemplatePlatform {
     /// Verify every period of this platform.
     #[serde(default)]
     pub verified: bool,
+    /// The platform's tiers in the creator's order (Tier 1 before Tier 2 ...). Applying
+    /// puts them first in the creator's list for this platform.
+    #[serde(default)]
+    pub tiers: Vec<String>,
+    /// The tier new months get in the editor. Applying doesn't use it, the months carry it.
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub tier: Option<String>,
     #[serde(default)]
     pub periods: Vec<TemplatePeriod>,
 }
@@ -100,15 +108,19 @@ pub struct TemplatePeriod {
     pub count: Option<i64>,
     #[serde(default)]
     pub rewards: Vec<TemplateReward>,
+    /// The month's tier ("2", "Gold" …): its rewards without their own tier have it.
+    #[serde(default)]
+    pub tier: Option<String>,
 }
 
 impl TemplatePeriod {
-    /// Official count: named rewards, else the count. A break releases nothing.
+    /// Official count: named rewards (not the extras), else the count. A break releases
+    /// nothing.
     pub fn total(&self) -> i64 {
         if self.skipped {
             0
         } else if !self.rewards.is_empty() {
-            self.rewards.len() as i64
+            self.rewards.iter().filter(|r| !r.extra).count() as i64
         } else {
             self.count.unwrap_or(0).max(0)
         }
@@ -157,6 +169,9 @@ pub struct TemplateReward {
     pub title: String,
     #[serde(default)]
     pub category: Option<String>,
+    /// An extra (sketches, PSDs …): it lies in the month but isn't one of its rewards.
+    #[serde(default)]
+    pub extra: bool,
 }
 
 #[derive(Deserialize, Clone)]
@@ -196,6 +211,9 @@ pub struct TemplatePreview {
     /// A .orig backup exists (covers were shrunk, the original can be restored).
     #[serde(default)]
     pub has_original: bool,
+    /// Why it can't be applied (saved anyway, to fix later), None = fine.
+    #[serde(default)]
+    pub problem: Option<String>,
 }
 
 /* ---- parse / validate / summarize ------------------------------------ */
@@ -250,6 +268,17 @@ fn strip_verified(t: &mut TemplateFile) {
 /// Reject a template that has the same period twice on one platform
 /// (would count rewards double).
 pub fn check_no_duplicate_periods(t: &TemplateFile) -> Result<(), String> {
+    match duplicate_period(t) {
+        Some(why) => Err(format!(
+            "{why} Remove the duplicate period and try again. The template was not applied."
+        )),
+        None => Ok(()),
+    }
+}
+
+/// What keeps a template from being applied (a month listed twice on one platform), or
+/// None. Such a template can still be saved, to fix it later.
+pub fn duplicate_period(t: &TemplateFile) -> Option<String> {
     use std::collections::HashSet;
     // key by (platform, year, month) over all platform blocks (also catches a platform
     // split in two)
@@ -276,15 +305,13 @@ pub fn check_no_duplicate_periods(t: &TemplateFile) -> Result<(), String> {
                     (None, None, Some(m)) => format!("month {m}"),
                     (None, None, None) => "an undated period".to_string(),
                 };
-                return Err(format!(
-                    "This template lists {when} more than once on {plabel}. A month may \
-                     appear only once per platform — remove the duplicate period and try \
-                     again. The template was not applied."
+                return Some(format!(
+                    "This template lists {when} more than once on {plabel}. A month may                      appear only once per platform."
                 ));
             }
         }
     }
-    Ok(())
+    None
 }
 
 /// A template list row: names and counts only, no JSON.
@@ -324,6 +351,7 @@ pub fn preview(t: &TemplateFile, file_name: &str) -> TemplatePreview {
         // file info, filled in by list_templates
         bytes: 0,
         has_original: false,
+        problem: duplicate_period(t),
     }
 }
 
@@ -648,6 +676,9 @@ fn apply_inner(
         if custom {
             db::set_platform_release_style(conn, artist_id, platform, "custom")?;
         }
+        if !plat.tiers.is_empty() {
+            db::order_platform_tiers(conn, artist_id, platform, &plat.tiers)?;
+        }
         for per in &plat.periods {
             let (year, month) = per
                 .numbers(conn, artist_id, Some(platform), true)?
@@ -671,6 +702,10 @@ fn apply_inner(
                 false,
             )?;
             db::set_period_official_total(conn, period_id, per.total())?;
+            // only a tier the template names: an empty one leaves the user's own
+            if let Some(tier) = per.tier.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                db::set_period_tier(conn, period_id, Some(tier))?;
+            }
             if per.span_months() > 1 {
                 db::set_period_span(conn, period_id, per.span_months())?;
             }
@@ -738,6 +773,9 @@ fn apply_inner(
                     _ => format!("{key}\u{1}{}", indexer::norm_title(title)),
                 };
                 db::insert_missing_reward(conn, period_id, title, rw.category.as_deref(), &folder_path)?;
+                if rw.extra {
+                    db::mark_rewards_extra(conn, std::slice::from_ref(&folder_path))?;
+                }
             }
         }
     }
@@ -987,5 +1025,74 @@ mod tests {
         let t = tf(r#"{"micollTemplate":1,"artist":{"name":"A"},
             "platforms":[{"name":"Patreon","periods":[{"year":2025,"month":7,"skipped":true,"count":4}]}]}"#);
         assert_eq!(t.platforms[0].periods[0].total(), 0);
+    }
+
+    /// the platform's tiers go first in the creator's list for it, in the template's order
+    #[test]
+    fn platform_tiers_set_the_order() {
+        let base = std::env::temp_dir().join(format!("micoll_tpl_tiers_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let conn = db::open(&base.join("t.db")).unwrap();
+        let id = indexer::upsert_artist(&conn, "Nora").unwrap();
+        db::set_artist_tier_list(
+            &conn,
+            id,
+            &[
+                db::TierEntry { name: "Gold".into(), platform: Some("Patreon".into()) },
+                db::TierEntry { name: "Any".into(), platform: None },
+                db::TierEntry { name: "Old".into(), platform: Some("patreon".into()) },
+                db::TierEntry { name: "Fan".into(), platform: Some("Fanbox".into()) },
+            ],
+        )
+        .unwrap();
+        let t = tf(r#"{"micollTemplate":1,"artist":{"name":"Nora"},"platforms":[{"name":"Patreon",
+            "tiers":["Bronze","Silver","gold"],"tier":"Silver","periods":[{"year":2025,"month":3,"tier":"Silver","count":1}]}]}"#);
+        let cov = coverage(&t);
+        apply_inner(&conn, &t, "{}", "Nora", &cov, false, None, id).unwrap();
+        let list: Vec<String> = db::artist_tier_list(&conn, id)
+            .unwrap()
+            .into_iter()
+            .map(|e| format!("{}@{}", e.name, e.platform.unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            list,
+            vec!["Bronze@Patreon", "Silver@Patreon", "Gold@Patreon", "Old@patreon", "Any@", "Fan@Fanbox"]
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// an extra lies in the month without counting, the month gets the template's tier
+    #[test]
+    fn extras_and_tier_apply() {
+        let base = std::env::temp_dir().join(format!("micoll_tpl_extra_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let conn = db::open(&base.join("t.db")).unwrap();
+        let t = tf(r#"{"micollTemplate":1,"artist":{"name":"Nora"},"platforms":[{"name":"Patreon","periods":[
+            {"year":2025,"month":3,"tier":"Gold","rewards":[{"title":"Set"},{"title":"Sketches","extra":true}]}
+        ]}]}"#);
+        assert_eq!(t.platforms[0].periods[0].total(), 1);
+        let id = indexer::upsert_artist(&conn, "Nora").unwrap();
+        let cov = coverage(&t);
+        apply_inner(&conn, &t, "{}", "Nora", &cov, false, None, id).unwrap();
+        let (period, tier, total): (i64, Option<String>, Option<i64>) = conn
+            .query_row(
+                "SELECT id, tier, official_total FROM periods WHERE artist_id = ?1 AND year = 2025 AND month = 3",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(tier.as_deref(), Some("Gold"));
+        assert_eq!(total, Some(1));
+        let extra: Vec<(String, i64)> = conn
+            .prepare("SELECT title, is_extra FROM rewards WHERE period_id = ?1 ORDER BY title")
+            .unwrap()
+            .query_map([period], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(extra, vec![("Set".to_string(), 0), ("Sketches".to_string(), 1)]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

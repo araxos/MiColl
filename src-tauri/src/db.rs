@@ -2319,6 +2319,41 @@ pub fn set_artist_tier_list(conn: &Connection, artist_id: i64, tiers: &[TierEntr
     Ok(())
 }
 
+/// A platform's tiers in a given order (a template's): they go first in the creator's list
+/// for that platform, its other tiers there follow. The spelling already in the list wins
+/// (case doesn't count). The other platforms' tiers stay where they are.
+pub fn order_platform_tiers(conn: &Connection, artist_id: i64, platform: &str, order: &[String]) -> rusqlite::Result<()> {
+    let here = platform_key(Some(platform));
+    if here.is_empty() {
+        return Ok(());
+    }
+    let list = artist_tier_list(conn, artist_id)?;
+    let on_here = |e: &TierEntry| e.platform.is_some() && platform_key(e.platform.as_deref()) == here;
+    let at = list.iter().position(on_here).unwrap_or(list.len());
+    let existing: Vec<TierEntry> = list.iter().filter(|e| on_here(e)).cloned().collect();
+    let mut mine: Vec<TierEntry> = Vec::new();
+    for name in order {
+        let Some(name) = clean_tier(Some(name)) else { continue };
+        if mine.iter().any(|e| e.name.to_lowercase() == name.to_lowercase()) {
+            continue;
+        }
+        let known = existing.iter().find(|e| e.name.to_lowercase() == name.to_lowercase());
+        mine.push(known.cloned().unwrap_or(TierEntry { name, platform: Some(platform.trim().to_string()) }));
+    }
+    for e in existing {
+        if !mine.iter().any(|m| m.name.to_lowercase() == e.name.to_lowercase()) {
+            mine.push(e);
+        }
+    }
+    let others: Vec<TierEntry> = list.iter().filter(|e| !on_here(e)).cloned().collect();
+    // the others before the platform's first tier keep that place
+    let before = list[..at].iter().filter(|e| !on_here(e)).count();
+    let mut out = others[..before].to_vec();
+    out.extend(mine);
+    out.extend_from_slice(&others[before..]);
+    set_artist_tier_list(conn, artist_id, &out)
+}
+
 /// Add a reward's tier to its creator's list, on the reward's platform (when that
 /// platform, or any platform, doesn't have it yet).
 fn remember_reward_tier(conn: &Connection, reward_id: i64, tier: &str) -> rusqlite::Result<()> {

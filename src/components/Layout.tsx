@@ -14,6 +14,7 @@ import { registerPageScroll, scrollPageToTop } from "@/lib/pageScroll";
 import { useSidebar } from "@/lib/sidebar";
 import { useNavigate, useLocation } from "react-router-dom";
 import { isTauri } from "@/lib/tauri";
+import { TEMPLATES_SAVED } from "@/lib/templateWindow";
 import { useAccent } from "@/lib/theme";
 import { toggleSfwMode, getHomeDblToggle } from "@/lib/contentMode";
 import { useT, useTf, useTp } from "@/lib/i18n";
@@ -110,7 +111,7 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
   const customChrome = true;
   const tauri = isTauri();
 
-  const { openMenu } = useActions();
+  const { openMenu, showToast } = useActions();
   const sidebar = useSidebar();
   const { artists, backed } = useData();
   const showHidden = useShowHidden();
@@ -123,6 +124,24 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   // a page change closes the drawer
   useEffect(() => setHistoryOpen(false), [location.pathname]);
+  // the template editor's own window saved: say so, wherever MiColl is
+  useEffect(() => {
+    if (!tauri) return;
+    let unlisten: (() => void) | undefined;
+    let alive = true;
+    void import("@tauri-apps/api/event").then(({ listen }) =>
+      listen<{ msg?: string }>(TEMPLATES_SAVED, (e) => {
+        showToast({ tone: "success", title: t("Template saved"), detail: e.payload?.msg });
+      }).then((u) => {
+        if (alive) unlisten = u;
+        else u();
+      }),
+    );
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [tauri, showToast, t]);
   const historyLit =
     historyOpen || (location.pathname === "/settings" && location.hash === "#history");
   const topbarHintSeen = useTopbarHintSeen();

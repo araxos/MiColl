@@ -7,6 +7,7 @@ import { DataProvider } from "@/store";
 import { ActionsProvider } from "@/actions";
 import { PopoutViewer } from "@/components/PopoutViewer";
 import { VideoPip } from "@/components/VideoPip";
+import { TemplateEditorWindow } from "@/components/TemplateEditor";
 import "./index.css";
 // fonts for the premium themes (Orbitron = cyberpunk, Zen Maru Gothic = sakura,
 // Exo 2 = base font). Only latin subsets to keep the bundle small.
@@ -52,12 +53,20 @@ applyDocumentLang();
 const popoutId = new URLSearchParams(window.location.search).get("popout");
 // picture in picture (?pip=<id>): only a video and its controls
 const pipId = new URLSearchParams(window.location.search).get("pip");
+// the template editor in its own window (?template=<id>)
+const templateId = new URLSearchParams(window.location.search).get("template");
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <BrowserRouter>
       {pipId ? (
         <VideoPip id={pipId} />
+      ) : templateId ? (
+        <DataProvider>
+          <ActionsProvider>
+            <TemplateEditorWindow id={templateId} />
+          </ActionsProvider>
+        </DataProvider>
       ) : popoutId ? (
         <DataProvider>
           <ActionsProvider>

@@ -9183,6 +9183,58 @@ async fn open_popout(app: AppHandle, id: String, title: String) -> Result<(), St
     Ok(())
 }
 
+/// The template editor in its own window (templateWindow.ts), MiColl stays usable next
+/// to it. Only one: when it's already open it comes to the front and keeps what it has
+/// (false). Its template waits in localStorage like the pop-out's.
+/// Where the template editor was last (logical px, saved by the window itself).
+#[derive(serde::Deserialize)]
+struct WinBounds {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+#[tauri::command]
+async fn open_template_editor(
+    app: AppHandle,
+    id: String,
+    title: String,
+    bounds: Option<WinBounds>,
+) -> Result<bool, String> {
+    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("bad template window id".into());
+    }
+    if let Some(w) = app.get_webview_window("popout-template") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(false);
+    }
+    let url = tauri::WebviewUrl::App(format!("index.html?template={id}").into());
+    let builder = own_webview(tauri::WebviewWindowBuilder::new(&app, "popout-template", url))
+        .title(title)
+        .min_inner_size(640.0, 480.0)
+        .resizable(true)
+        .decorations(false);
+    // the last spot, if its top edge (where it's dragged) is still on a screen
+    let on_screen = |b: &WinBounds| {
+        app.available_monitors().unwrap_or_default().iter().any(|m| {
+            let s = m.scale_factor();
+            let (mx, my) = (m.position().x as f64 / s, m.position().y as f64 / s);
+            let (mw, mh) = (m.size().width as f64 / s, m.size().height as f64 / s);
+            let (gx, gy) = (b.x + 60.0, b.y + 16.0);
+            gx >= mx && gx < mx + mw && gy >= my && gy < my + mh
+        })
+    };
+    let builder = match bounds.filter(|b| b.w >= 640.0 && b.h >= 480.0 && on_screen(b)) {
+        Some(b) => builder.position(b.x, b.y).inner_size(b.w, b.h),
+        None => builder.inner_size(820.0, 820.0).center(),
+    };
+    builder.build().map_err(map_err)?;
+    Ok(true)
+}
+
 /// A video in its own small window (picture in picture): only the video and its controls,
 /// on top of other windows, MiColl stays usable. Its data waits in localStorage like the
 /// pop-out's (pip.ts). w/h: the window's inside, from the video's shape.
@@ -12566,12 +12618,20 @@ fn templates_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 }
 
 /// Check a template, save it and return a summary. replace_file = the old file name
-/// when editing, if the name changed the old file is removed (no duplicate).
+/// when editing, if the name changed the old file is removed (no duplicate). anyway =
+/// save it even with a month twice (the editor asked), it can't be applied until fixed.
 #[tauri::command]
-fn import_template(app: AppHandle, json: String, replace_file: Option<String>) -> Result<TemplatePreview, String> {
+fn import_template(
+    app: AppHandle,
+    json: String,
+    replace_file: Option<String>,
+    anyway: Option<bool>,
+) -> Result<TemplatePreview, String> {
     let t = template::parse(&json)?;
-    // don't save a template that has a month twice
-    template::check_no_duplicate_periods(&t)?;
+    // don't save a template that has a month twice, unless the user wants to fix it later
+    if !anyway.unwrap_or(false) {
+        template::check_no_duplicate_periods(&t)?;
+    }
     let dir = templates_dir(&app)?;
     // include the label so several templates per artist don't overwrite each other
     let stem = if t.label.trim().is_empty() {
@@ -12599,7 +12659,14 @@ fn import_template(app: AppHandle, json: String, replace_file: Option<String>) -
 #[tauri::command]
 fn import_template_file(app: AppHandle, path: String) -> Result<TemplatePreview, String> {
     let json = std::fs::read_to_string(&path).map_err(|e| format!("Couldn't read {path}: {e}"))?;
-    import_template(app, json, None)
+    import_template(app, json, None, None)
+}
+
+/// What keeps this template from being applied, None = it's fine (the editor asks
+/// before saving one with a problem).
+#[tauri::command]
+fn template_problem(json: String) -> Result<Option<String>, String> {
+    Ok(template::duplicate_period(&template::parse(&json)?))
 }
 
 /// Write a template's JSON to a chosen path ("Download").
@@ -14454,6 +14521,8 @@ pub fn run() {
             set_autostart,
             take_launch_action,
             open_popout,
+            open_template_editor,
+            template_problem,
             open_video_pip,
             wm_scan,
             wm_preview,

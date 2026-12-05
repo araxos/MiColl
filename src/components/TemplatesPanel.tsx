@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { useFileDrop } from "@/lib/fileDrop";
 import {
+  AlertTriangle,
   BadgeCheck,
   Check,
   ClipboardList,
@@ -28,6 +29,8 @@ import {
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { TemplateEditor } from "@/components/TemplateEditor";
+import { isTauri } from "@/lib/tauri";
+import { openTemplateWindow, TEMPLATES_SAVED, type TemplatePayload } from "@/lib/templateWindow";
 import { useActions } from "@/actions";
 import { useAccent } from "@/lib/theme";
 import { useDialogTheme } from "@/lib/dialogTheme";
@@ -82,6 +85,8 @@ export function TemplatesPanel({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [applyTarget, setApplyTarget] = useState<api.TemplatePreview | null>(null);
+  // a template saved with a problem: Apply shows it and offers Edit
+  const [problemTarget, setProblemTarget] = useState<api.TemplatePreview | null>(null);
   const [editing, setEditing] = useState(false);
   // the JSON of the template being edited (fetched on edit)
   const [editTarget, setEditTarget] = useState<{ raw: string; fileName: string } | null>(null);
@@ -133,6 +138,46 @@ export function TemplatesPanel({
   useEffect(() => {
     void load();
   }, [load]);
+
+  // the editor's own window saved: show the new list
+  useEffect(() => {
+    if (!isTauri()) return;
+    let unlisten: (() => void) | undefined;
+    let alive = true;
+    void import("@tauri-apps/api/event").then(({ listen }) =>
+      listen<{ msg?: string }>(TEMPLATES_SAVED, (e) => {
+        if (e.payload?.msg) setStatus(e.payload.msg);
+        void load();
+      }).then((u) => {
+        if (alive) unlisten = u;
+        else u();
+      }),
+    );
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [load]);
+
+  const editTemplate = (tpl: api.TemplatePreview) =>
+    void api
+      .readTemplate(tpl.fileName)
+      .then((raw) => openEditor({ raw, fileName: tpl.fileName }))
+      .catch((e) => setStatus(tf("Error: {error}", { error: String(e) })));
+
+  // the editor opens in its own window (in the browser version as a dialog)
+  const openEditor = (target: TemplatePayload | null) => {
+    if (!isTauri()) {
+      if (target) setEditTarget({ raw: target.raw, fileName: target.fileName ?? "" });
+      else setEditing(true);
+      return;
+    }
+    void openTemplateWindow(target, `MiColl — ${target ? t("Edit template") : t("Create template")}`)
+      .then((opened) => {
+        if (!opened) setStatus(t("The template editor is already open. Save or close it first."));
+      })
+      .catch((e) => setStatus(tf("Error: {error}", { error: String(e) })));
+  };
 
   // re-apply a template (counts, links, type, verified, new rewards), no new folders
   const doUpdate = async (tpl: api.TemplatePreview) => {
@@ -356,7 +401,7 @@ export function TemplatesPanel({
           <Upload className={`h-4 w-4 ${busy ? "animate-pulse" : ""}`} />
           {t("Import template")}
         </Button>
-        <Button variant="outline" onClick={() => setEditing(true)} disabled={busy}>
+        <Button variant="outline" onClick={() => openEditor(null)} disabled={busy}>
           <Plus className="h-4 w-4" />
           {t("Create template")}
         </Button>
@@ -449,6 +494,15 @@ export function TemplatesPanel({
                         {tpl.kind}
                       </span>
                     )}
+                    {tpl.problem && (
+                      <span
+                        title={tpl.problem}
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-inset ring-amber-400/30"
+                      >
+                        <AlertTriangle className="h-3 w-3" />
+                        {t("Needs a fix")}
+                      </span>
+                    )}
                   </div>
                   {/* second line: the label */}
                   <div className="mt-0.5 flex items-center gap-1.5">
@@ -498,12 +552,7 @@ export function TemplatesPanel({
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() =>
-                      void api
-                        .readTemplate(tpl.fileName)
-                        .then((raw) => setEditTarget({ raw, fileName: tpl.fileName }))
-                        .catch((e) => setStatus(tf("Error: {error}", { error: String(e) })))
-                    }
+                    onClick={() => editTemplate(tpl)}
                     disabled={busy}
                     title={t("Edit this template")}
                   >
@@ -535,7 +584,7 @@ export function TemplatesPanel({
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => void doUpdate(tpl)}
+                        onClick={() => (tpl.problem ? setProblemTarget(tpl) : void doUpdate(tpl))}
                         disabled={busy}
                         title={t("Update — re-apply this template (refresh counts, links & newly added rewards)")}
                       >
@@ -556,7 +605,12 @@ export function TemplatesPanel({
                       <span className="hidden group-hover/off:inline">{t("Activate")}</span>
                     </button>
                   ) : (
-                    <Button variant="outline" size="sm" onClick={() => setApplyTarget(tpl)} disabled={busy}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => (tpl.problem ? setProblemTarget(tpl) : setApplyTarget(tpl))}
+                      disabled={busy}
+                    >
                       <Sparkles className="h-4 w-4" />
                       {t("Apply")}
                     </Button>
@@ -580,6 +634,25 @@ export function TemplatesPanel({
             setEditTarget(null);
             setStatus(msg);
             await load();
+          }}
+        />
+      )}
+
+      {problemTarget && (
+        <ConfirmDialog
+          title={t("This template can’t be applied yet")}
+          body={
+            <>
+              <p>{problemTarget.problem}</p>
+              <p className="mt-2 text-xs text-zinc-500">{t("Edit the template to fix it, then apply it.")}</p>
+            </>
+          }
+          confirmLabel={t("Edit")}
+          onCancel={() => setProblemTarget(null)}
+          onConfirm={() => {
+            const tpl = problemTarget;
+            setProblemTarget(null);
+            editTemplate(tpl);
           }}
         />
       )}

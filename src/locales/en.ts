@@ -47,6 +47,7 @@ export const dict: Dict = {
   "{n} platforms#one": "{n} platform",
   "{n} platforms#other": "{n} platforms",
   "{n} periods#one": "{n} period",
+  "{n} extras#one": "{n} extra",
   "{n} periods#other": "{n} periods",
   "{n} links#one": "{n} link",
   "{n} links#other": "{n} links",
