@@ -1,7 +1,7 @@
 /**
  * What the Achievements page says about each coin: the row's name and what it counts
  * (translated; the tier names stay English and come from achievements.rs), and how its
- * number reads (bytes for MiSD, hours for Dream).
+ * number reads (bytes for MiSD, hours for Dream and Cinema).
  */
 
 import type { LucideIcon } from "lucide-react";
@@ -28,6 +28,7 @@ import {
   Star,
   Eraser,
   Moon,
+  Popcorn,
   Undo2,
   Users,
   ZoomIn,
@@ -39,7 +40,7 @@ import { queuePrefsSync } from "@/lib/prefs";
 
 /** Each coin's row name and what it counts (English keys for t()). */
 export const COIN_TEXT: Record<string, { title: string; what: string }> = {
-  micollector: { title: "MiCollector", what: "Bring all 13 main rows to Holo" },
+  micollector: { title: "MiCollector", what: "Bring all 12 main rows to Holo" },
   wallpaper: { title: "Wallpaper", what: "Expand pictures in the editor" },
   art: { title: "Art", what: "Save edits as versions" },
   eraser: { title: "Eraser", what: "Remove objects in the editor" },
@@ -56,6 +57,7 @@ export const COIN_TEXT: Record<string, { title: string; what: string }> = {
   misd: { title: "MiSD", what: "Moved or backed up to your MiSD disk" },
   phone: { title: "Phone", what: "Files sent to your phone" },
   dream: { title: "Dream", what: "Hours the screen saver ran" },
+  cinema: { title: "Cinema", what: "Hours of videos you watched" },
   wish: { title: "Wish", what: "Wishes that came true" },
   night_owl: { title: "Night Owl", what: "Use MiColl between 3 and 4 at night" },
   deja_vu: { title: "Déjà-vu", what: "An import found a reward you already had" },
@@ -98,6 +100,7 @@ const ICONS: Record<string, LucideIcon> = {
   HardDrive,
   Smartphone,
   Moon,
+  Popcorn,
   Star,
   Clock,
   Repeat,
@@ -131,7 +134,7 @@ const GB = 1024 ** 3;
 export function formatValue(id: string, v: number, lang: string): string {
   const num = (n: number, digits = 0) => n.toLocaleString(lang, { maximumFractionDigits: digits });
   if (id === "misd") return v >= 1024 * GB ? `${num(v / 1024 / GB, 1)} TB` : `${num(v / GB, v < 10 * GB ? 1 : 0)} GB`;
-  if (id === "dream") return `${num(v / 3600, v < 36_000 ? 1 : 0)} h`;
+  if (id === "dream" || id === "cinema") return `${num(v / 3600, v < 36_000 ? 1 : 0)} h`;
   return num(v);
 }
 

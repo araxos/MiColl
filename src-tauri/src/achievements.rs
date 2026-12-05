@@ -51,6 +51,8 @@ pub mod key {
     pub const MISD_BYTES: &str = "misd_bytes";
     pub const PHONE_FILES: &str = "phone_files";
     pub const SAVER_SECONDS: &str = "saver_seconds";
+    /// seconds a video played in the viewer or the picture-in-picture window
+    pub const VIDEO_SECONDS: &str = "video_seconds";
     pub const NIGHT_OWL: &str = "night_owl";
     pub const DEJA_VU: &str = "deja_vu";
     pub const UNDOS: &str = "undos";
@@ -127,7 +129,7 @@ pub struct Coin {
     pub names: &'static [&'static str],
 }
 
-const MAIN_COUNT: i64 = 13;
+const MAIN_COUNT: i64 = 12;
 
 pub const COINS: &[Coin] = &[
     Coin { id: "micollector", group: Group::Crown, icon: "Crown", source: Source::MainOnHolo, needs: &[MAIN_COUNT], names: &["MiCollector"] },
@@ -142,14 +144,15 @@ pub const COINS: &[Coin] = &[
     Coin { id: "talent", group: Group::Main, icon: "Users", source: Source::Creators, needs: &[15, 60, 125, 250], names: &["Scout", "Talent Agent", "Patron", "Medici"] },
     Coin { id: "love", group: Group::Main, icon: "Heart", source: Source::Hearts, needs: &[10, 100, 500, 1000], names: &["Crush", "Smitten", "Lovestruck", "Obsessed"] },
     Coin { id: "quill", group: Group::Main, icon: "Feather", source: Source::Notes, needs: &[1, 5, 15, 30], names: &["Scribbler", "Journalist", "Chronicler", "Historian"] },
-    Coin { id: "loyalty", group: Group::Main, icon: "CalendarCheck", source: Source::Counter(key::DAYS), needs: &[7, 30, 100, 365], names: &["Regular", "Habit", "Devotee", "Lifer"] },
     Coin { id: "cover", group: Group::Main, icon: "BookImage", source: Source::Covers, needs: &[10, 40, 80, 150], names: &["Judge a Book", "Cover Story", "Art Director", "One of a Kind"] },
     Coin { id: "templates", group: Group::Main, icon: "BadgeCheck", source: Source::Templates, needs: &[1, 5, 15, 30], names: &["By the Book", "Fact Checker", "Verified", "Encyclopedia"] },
     // bonus rows
     Coin { id: "misd", group: Group::Bonus, icon: "HardDrive", source: Source::Counter(key::MISD_BYTES), needs: &[10 * GIB, 100 * GIB, 1024 * GIB, 5 * 1024 * GIB], names: &["Packer", "Mover", "Moving Company", "Warehouse"] },
     Coin { id: "phone", group: Group::Bonus, icon: "Smartphone", source: Source::Counter(key::PHONE_FILES), needs: &[100, 1_000, 5_000, 10_000], names: &["Pocket Gallery", "Carry-on", "Backpacker", "Walking Museum"] },
     Coin { id: "dream", group: Group::Bonus, icon: "Moon", source: Source::Counter(key::SAVER_SECONDS), needs: &[HOUR, 24 * HOUR, 100 * HOUR, 500 * HOUR], names: &["Daydreamer", "Night Light", "Gallery Guard", "Dream Keeper"] },
+    Coin { id: "cinema", group: Group::Bonus, icon: "Popcorn", source: Source::Counter(key::VIDEO_SECONDS), needs: &[HOUR, 10 * HOUR, 50 * HOUR, 200 * HOUR], names: &["Popcorn", "Tissue Box", "Edger", "Gooner"] },
     Coin { id: "wish", group: Group::Bonus, icon: "Star", source: Source::Wishes, needs: &[1, 10, 50, 100], names: &["Wish Granted", "Lucky Star", "Shooting Star", "Genie"] },
+    Coin { id: "loyalty", group: Group::Bonus, icon: "CalendarCheck", source: Source::Counter(key::DAYS), needs: &[7, 30, 100, 365], names: &["Regular", "Habit", "Devotee", "Lifer"] },
     // secret ones
     Coin { id: "night_owl", group: Group::Secret, icon: "Clock", source: Source::Counter(key::NIGHT_OWL), needs: &[1], names: &["Night Owl"] },
     Coin { id: "deja_vu", group: Group::Secret, icon: "Repeat", source: Source::Counter(key::DEJA_VU), needs: &[1], names: &["Déjà-vu"] },

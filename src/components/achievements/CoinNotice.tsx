@@ -4,12 +4,13 @@ import { useNavigate } from "react-router-dom";
 import { Coin } from "@/components/achievements/Coin";
 import {
   ACHIEVEMENTS_EVENT,
-  achievementsOverview,
   achievementsQuiet,
   type CoinState,
   type EarnedCoin,
 } from "@/api/library";
+import { loadAchievements } from "@/lib/achievementsCache";
 import { COIN_TEXT, METALS, NAME_IS_TITLE, achievementsOn, useAchievementsOn } from "@/lib/achievements";
+import { playCoinClink } from "@/lib/coinSound";
 import { useDialogTheme } from "@/lib/dialogTheme";
 import { useT, useTf } from "@/lib/i18n";
 import { isTauri } from "@/lib/tauri";
@@ -65,7 +66,7 @@ export function CoinNotice({ active }: { active: boolean }) {
     const earned = pending.current;
     pending.current = [];
     try {
-      const all = (await achievementsOverview()).coins;
+      const all = (await loadAchievements()).coins;
       const top = new Map<string, number>();
       for (const e of earned) top.set(e.coin, Math.max(top.get(e.coin) ?? 0, e.tier));
       const coins = [...top].flatMap(([id, tier]) => {
@@ -73,6 +74,7 @@ export function CoinNotice({ active }: { active: boolean }) {
         return c ? [{ ...c, tier }] : [];
       });
       setShown({ coins, earned });
+      if (coins.length) playCoinClink(earned.some((e) => e.coin === "micollector"));
     } catch {
       /* the page shows them anyway */
     }
@@ -96,6 +98,24 @@ export function CoinNotice({ active }: { active: boolean }) {
       if (timer.current !== undefined) window.clearTimeout(timer.current);
     };
   }, [flush]);
+
+  // the Achievements page opens with its coins already there: count them once early
+  useEffect(() => {
+    if (!isTauri() || !on) return;
+    const id = window.setTimeout(
+      () =>
+        void loadAchievements()
+          .then((o) => {
+            // counting the library can reach a coin: it gets its message like any other
+            if (!o.earned.length) return;
+            pending.current.push(...o.earned);
+            if (timer.current === undefined) timer.current = window.setTimeout(() => void flush(), GATHER_MS);
+          })
+          .catch(() => {}),
+      3000,
+    );
+    return () => window.clearTimeout(id);
+  }, [on, flush]);
 
   // switched off in the Dock: gone at once
   useEffect(() => {
@@ -134,7 +154,7 @@ export function CoinNotice({ active }: { active: boolean }) {
   let detail: string;
   if (one && crown) {
     title = "MiCollector!";
-    detail = t("All 13 main rows on Holo");
+    detail = t("All 12 main rows on Holo");
   } else if (one) {
     const c = coins[0];
     const secret = c?.group === "secret";

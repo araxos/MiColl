@@ -8482,6 +8482,19 @@ fn achievements_count(db: State<Db>, key: String) -> Result<Vec<achievements::Ea
     Ok(got)
 }
 
+/// Seconds a video played (the viewer and the picture-in-picture window send them now
+/// and then, at most 10 minutes at a time): Cinema.
+#[tauri::command]
+fn achievements_watched(db: State<Db>, seconds: i64) -> Result<Vec<achievements::Earned>, String> {
+    let s = seconds.clamp(0, 600);
+    if s == 0 {
+        return Ok(Vec::new());
+    }
+    let got = achievements::add(&db.conn(), achievements::key::VIDEO_SECONDS, s).map_err(map_err)?;
+    achievements::tell(&got);
+    Ok(got)
+}
+
 /// Look at the library after it changed (an import, a rescan …): what it reached is
 /// stored and told.
 #[tauri::command]
@@ -14467,6 +14480,7 @@ pub fn run() {
             achievements_overview,
             achievements_seen,
             achievements_count,
+            achievements_watched,
             achievements_check,
             achievements_quiet,
             notes::notes_list,

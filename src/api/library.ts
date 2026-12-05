@@ -3172,6 +3172,11 @@ export async function achievementsCount(
   return invoke<EarnedCoin[]>("achievements_count", { key });
 }
 
+/** Seconds a video played (Cinema). */
+export async function achievementsWatched(seconds: number): Promise<EarnedCoin[]> {
+  return invoke<EarnedCoin[]>("achievements_watched", { seconds });
+}
+
 /** Look at the library after it changed; what it reached comes as ACHIEVEMENTS_EVENT. */
 export async function achievementsCheck(): Promise<void> {
   return invoke("achievements_check");

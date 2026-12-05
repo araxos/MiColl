@@ -50,6 +50,8 @@ export function OverlayScrollManager() {
   const [box, setBox] = useState<Box | null>(null);
   const [visible, setVisible] = useState(false);
   const [dragging, setDragging] = useState(false);
+  // gone at once, without the fade (its box closes)
+  const [instant, setInstant] = useState(false);
   const target = useRef<HTMLElement | null>(null);
   const hideAt = useRef<number | undefined>(undefined);
   // pointer on the bar: it stays
@@ -76,6 +78,7 @@ export function OverlayScrollManager() {
   };
 
   const flash = () => {
+    setInstant(false);
     setVisible(true);
     window.clearTimeout(hideAt.current);
     hideAt.current = window.setTimeout(() => {
@@ -112,13 +115,42 @@ export function OverlayScrollManager() {
       });
     };
     const onResize = () => target.current && measure();
+    // a click anywhere else (closing the dialog, a button) or Esc: the bar goes at once,
+    // it doesn't linger over a box that's closing
+    const hideNow = () => {
+      if (drag.current) return;
+      window.clearTimeout(hideAt.current);
+      over.current = false;
+      setInstant(true);
+      setVisible(false);
+    };
+    const onDown = (e: PointerEvent) => {
+      if (!isOverlayScrollbar(e.target)) hideNow();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") hideNow();
+    };
+    // its box was removed (closed another way): gone too
+    const watch = new MutationObserver(() => {
+      if (target.current && !target.current.isConnected) {
+        target.current = null;
+        drag.current = null;
+        setBox(null);
+      }
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
     document.addEventListener("scroll", onScroll, { capture: true, passive: true });
     window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("resize", onResize);
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("keydown", onKey, true);
     return () => {
+      watch.disconnect();
       document.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("keydown", onKey, true);
       cancelAnimationFrame(raf);
       window.clearTimeout(hideAt.current);
     };
@@ -178,7 +210,8 @@ export function OverlayScrollManager() {
         if (!drag.current) flash();
       }}
       className={cn(
-        "overlay-scroll-track fixed z-[1000] w-3 transition-opacity duration-300",
+        "overlay-scroll-track fixed z-[1000] w-3",
+        !instant && "transition-opacity duration-300",
         // hidden = invisible AND click-through, so it never steals a click
         visible || dragging ? "opacity-100" : "pointer-events-none opacity-0",
       )}

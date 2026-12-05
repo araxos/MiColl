@@ -6781,6 +6781,11 @@ img {
   height: 2px;
   background: linear-gradient(90deg, #c4b5fd, #f5c2ff, #a7f3d0, #bae6fd);
   opacity: 0.85;
+  /* its own layer: the frosted panel is redrawn as the light behind it moves, and
+     WebView2 then sometimes drops parts of this thin line for a frame (it flickered) */
+  transform: translateZ(0);
+  z-index: 1;
+  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

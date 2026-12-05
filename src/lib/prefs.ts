@@ -51,6 +51,7 @@ const SYNCED = [
   "micoll.topbarHintSeen",
   "micoll.classIconOpacity",
   "micoll.playGifs",
+  "micoll.coinSound",
   "micoll.comfy",
   "micoll.viewerAnim",
   "micoll.viewerStart",

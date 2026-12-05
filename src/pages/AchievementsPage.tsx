@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/Button";
 import { useActions } from "@/actions";
 import {
   ACHIEVEMENTS_EVENT,
-  achievementsOverview,
   achievementsSeen,
   type AchievementsOverview,
   type CoinState,
@@ -20,6 +19,7 @@ import { isTauri } from "@/lib/tauri";
 import { isPremium, useAccent } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useAchievementsOn } from "@/lib/achievements";
+import { cachedAchievements, loadAchievements } from "@/lib/achievementsCache";
 
 /**
  * Achievements: the coins, the MiCollector big on top, then the main rows (they make the
@@ -36,7 +36,8 @@ export function AchievementsPage({ onLock }: { onLock?: () => void }) {
   const safe = useSafeMode();
   const { showToast } = useActions();
   const on = useAchievementsOn();
-  const [data, setData] = useState<AchievementsOverview | null>(null);
+  // the last overview at once (no empty page while the library is counted), fresh after
+  const [data, setData] = useState<AchievementsOverview | null>(cachedAchievements);
   // the first visit shows what was already reached (once: it's marked seen at once)
   const [welcome, setWelcome] = useState(false);
   const toastRef = useRef(showToast);
@@ -47,7 +48,7 @@ export function AchievementsPage({ onLock }: { onLock?: () => void }) {
   const load = useCallback(async () => {
     if (!isTauri()) return;
     try {
-      const o = await achievementsOverview();
+      const o = await loadAchievements();
       setData(o);
       if (o.firstVisit) {
         setWelcome(true);
@@ -75,7 +76,7 @@ export function AchievementsPage({ onLock }: { onLock?: () => void }) {
   const crown = of("crown")[0];
   const main = of("main");
   const holo = main.filter((c) => c.tier >= c.tiers).length;
-  // every tier counts as a coin: 13 + 4 rows of four, the secret ones and the crown one
+  // every tier counts as a coin: 12 + 6 rows of four, the secret ones and the crown one
   const total = coins.reduce((n, c) => n + c.tiers, 0);
   const have = coins.reduce((n, c) => n + c.tier, 0);
   // Devotion's creator, not when it's nsfw in SFW or safe mode
@@ -101,27 +102,26 @@ export function AchievementsPage({ onLock }: { onLock?: () => void }) {
   return (
     <Layout onLock={onLock}>
       <div className="ach-page mx-auto max-w-6xl space-y-5 px-6 py-5 2xl:px-10">
-        <div className="flex items-center gap-3">
-          <h1 className="flex items-center gap-2 text-xl font-semibold text-zinc-100">
-            <Trophy className={cn("h-5 w-5", dlg.accentText)} />
-            {t("Achievements")}
-          </h1>
-          {data && (
-            <span className="ach-sub text-sm tabular-nums">{tf("{n} of {m} coins", { n: have, m: total })}</span>
-          )}
-        </div>
-
         {crown && (
           <section className={cn("ach-section ach-crown flex flex-wrap items-center gap-8 p-6", plate)}>
             <Coin coin={crown} size="lg" bare />
             <div className="min-w-[14rem] flex-1 space-y-2">
               <p className="ach-heading text-lg font-semibold">MiCollector</p>
-              <p className="ach-sub text-sm">{t("Bring all 13 main rows to Holo.")}</p>
+              <p className="ach-sub text-sm">{t("Bring all 12 main rows to Holo.")}</p>
               <p className="ach-sub text-sm tabular-nums">
                 {tf("{n} of {m} rows on Holo", { n: holo, m: main.length })}
               </p>
               {/* what the MiCollector does is still open: a placeholder until then */}
               {crown.tier > 0 && <p className={cn("text-sm font-medium", dlg.accentText)}>{t("Your reward is coming soon.")}</p>}
+            </div>
+            {/* how many coins there are (the title bar already says "Achievements") */}
+            <div className="ml-auto flex flex-col items-end gap-1 pr-2 text-right">
+              <Trophy className={cn("h-5 w-5", dlg.accentText)} />
+              <p className="ach-heading text-3xl font-semibold tabular-nums leading-none">
+                {have}
+                <span className="ach-sub text-base font-medium"> / {total}</span>
+              </p>
+              <p className="ach-sub text-xs">{t("Coins")}</p>
             </div>
           </section>
         )}

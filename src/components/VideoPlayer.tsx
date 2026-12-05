@@ -22,6 +22,7 @@ import { useDialogTheme } from "@/lib/dialogTheme";
 import { isTauri, invoke } from "@/lib/tauri";
 import { clock, fineClock, moveScrub, scrubLabel, startScrub, type Scrub } from "@/lib/fineScrub";
 import { openVideoPip } from "@/lib/pip";
+import { useWatchTime } from "@/lib/watchTime";
 import {
   getVideoResume,
   getVideoVolume,
@@ -216,6 +217,8 @@ export function VideoPlayer({
   const vidRef = useRef<HTMLVideoElement>(null);
   const areaRef = useRef<HTMLDivElement>(null);
   const [el, setEl] = useState<HTMLVideoElement | null>(null);
+  // the time it plays counts for the Cinema coin
+  useWatchTime(el);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const rate = useVideoRate();
   const skipSecs = useVideoSkip();

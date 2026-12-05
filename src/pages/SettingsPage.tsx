@@ -31,6 +31,7 @@ import {
   History,
   Eye,
   Keyboard,
+  Volume2,
   Info,
   Image as ImageIcon,
   MessageSquare,
@@ -121,6 +122,7 @@ import { getIriFrame, setIriFrame } from "@/lib/iriFrame";
 import { gpuInfo } from "@/lib/gpuInfo";
 import { getOptimizeLargeImages, setOptimizeLargeImages } from "@/lib/optimizeLarge";
 import { getPlayGifs, setPlayGifs } from "@/lib/playGifs";
+import { coinSoundOn, playCoinClink, setCoinSoundOn } from "@/lib/coinSound";
 import { getIdlePause, setIdlePause, type IdlePause } from "@/lib/perf";
 import {
   getTileShape,
@@ -195,6 +197,12 @@ const SECTIONS: NavSection[] = [
     label: "Content",
     Icon: Eye,
     keywords: "sfw nsfw content mode adult blur safe for work",
+  },
+  {
+    id: "sound",
+    label: "Sound",
+    Icon: Volume2,
+    keywords: "sound sounds audio clink coin achievement achievements mute quiet volume noise",
   },
   {
     id: "shortcuts",
@@ -621,6 +629,11 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
     });
   };
   const [playGifs, setPlayGifsOn] = useState(getPlayGifs());
+  const [coinSound, setCoinSound] = useState(coinSoundOn);
+  const toggleCoinSound = (on: boolean) => {
+    setCoinSound(on);
+    setCoinSoundOn(on);
+  };
   const togglePlayGifs = (on: boolean) => {
     setPlayGifsOn(on);
     setPlayGifs(on);
@@ -2287,6 +2300,30 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
             <ContentPanel />
           </section>
         )}
+
+        {/* sounds: the clink of a new coin */}
+        <section id="sound" className={cn(glass, "scroll-mt-4")}>
+          <div className="flex items-center gap-2">
+            <Volume2 className="h-6 w-6 text-brand-300" />
+            <h1 className="settings-title text-2xl font-bold tracking-tight text-zinc-50">{t("Sound")}</h1>
+          </div>
+          <div className={cn("mt-5 flex items-center justify-between gap-3", cardInner)}>
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-zinc-100">{t("Coin sound")}</h2>
+              <p className="settings-desc mt-0.5 text-sm text-zinc-400">
+                {t("A soft clink when you reach a new coin in Achievements.")}{" "}
+                <button
+                  type="button"
+                  onClick={() => playCoinClink(false, true)}
+                  className={cn("font-medium underline-offset-2 hover:underline", dlg.accentText)}
+                >
+                  {t("Play it")}
+                </button>
+              </p>
+            </div>
+            <Toggle checked={coinSound} onChange={toggleCoinSound} />
+          </div>
+        </section>
 
         {/* key combos (global search) */}
         <section id="shortcuts" className={cn(glass, "scroll-mt-4")}>
