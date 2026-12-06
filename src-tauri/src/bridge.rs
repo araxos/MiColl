@@ -620,6 +620,11 @@ fn scan_dir(root: &Path, moved: &SdView, custom: &CustomView, dir: &Path, gravey
                         // name, like a custom platform's card in a real year
                         let card = match (date, year) {
                             (None, Some(y)) => custom.month(&aname, &pname, y as i64, &name).map(|c| c as u32),
+                            // a card in Misc: its name is under db::MISC_CARD_YEAR
+                            (None, None) if misc => custom
+                                .month(&aname, &pname, db::MISC_CARD_YEAR, &name)
+                                .filter(|c| *c >= 13)
+                                .map(|c| c as u32),
                             _ => None,
                         };
                         let label = match (date, year) {

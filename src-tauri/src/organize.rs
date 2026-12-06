@@ -250,7 +250,7 @@ fn rows(conn: &Connection) -> Result<Vec<Row>, String> {
                         AND c.year = p.year AND c.month = 0),
                     (SELECT c.name FROM custom_names c
                       WHERE c.artist_id = a.id AND c.platform = COALESCE(p.platform, 'Unsorted')
-                        AND c.year = p.year AND c.month = p.month)
+                        AND c.year = COALESCE(p.year, 0) AND c.month = p.month)
              FROM rewards r
              JOIN periods p ON r.period_id = p.id
              JOIN artists a ON p.artist_id = a.id
@@ -1083,6 +1083,102 @@ mod tests {
         assert_eq!(db::named_cards_artist(&conn, "Nora", Some("Patreon")).unwrap(), None);
         db::delete_rewards(&conn, &[]).unwrap();
         assert!(!periods_of(&conn).iter().any(|p| p.0 == "Extras"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Misc of a monthly platform can have named cards too: "Misc\Clips" is the card once
+    /// it's made in MiColl, before that (and any other folder there) a reward of Misc
+    #[test]
+    fn named_cards_in_misc() {
+        let base = std::env::temp_dir().join(format!("micoll_named_misc_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let coll = base.join("coll");
+        let nora = coll.join("MiColl/Nora/Patreon");
+        for f in [
+            "2026/03/Set/01.jpg",
+            "Misc/Loose/02.jpg",
+            "Misc/Clips/One/03.jpg",
+            "Misc/Clips/Two/04.jpg",
+            "Misc/03/05.jpg",
+        ] {
+            touch(&nora.join(f));
+        }
+        let conn = db::open(&base.join("t.db")).unwrap();
+        let managed_root = db::Root {
+            id: 1,
+            path: coll.join("MiColl").to_string_lossy().to_string(),
+            label: None,
+            default_platform: None,
+        };
+        let periods_of = |conn: &Connection| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT p.label, p.year, p.month, COUNT(r.id) FROM periods p
+                     LEFT JOIN rewards r ON r.period_id = p.id GROUP BY p.id",
+                )
+                .unwrap();
+            let mut out: Vec<(String, Option<i64>, Option<i64>, i64)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            out.sort();
+            out
+        };
+        indexer::scan_root(&conn, &managed_root).unwrap();
+        let before = periods_of(&conn);
+        // no card yet: everything in Misc is Misc's
+        assert!(!before.iter().any(|p| p.2.is_some_and(|m| m >= 13)), "{before:?}");
+        let misc_before = before.iter().find(|p| p.1.is_none() && p.2.is_none()).map(|p| p.3);
+
+        let id = db::artist_id_by_name(&conn, "Nora").unwrap().unwrap();
+        let clips = db::custom_month(&conn, id, Some("Patreon"), db::MISC_CARD_YEAR, "Clips").unwrap();
+        assert_eq!(clips, 13);
+        // a month's name in Misc is no card
+        assert_eq!(
+            db::custom_month_known(&conn, id, Some("Patreon"), db::MISC_CARD_YEAR, "03").unwrap(),
+            Some(3)
+        );
+        indexer::scan_root(&conn, &managed_root).unwrap();
+        let after = periods_of(&conn);
+        assert!(after.contains(&("Clips".to_string(), None, Some(13), 2)), "{after:?}");
+        assert!(after.contains(&("2026-03".to_string(), Some(2026), Some(3), 1)), "{after:?}");
+        // Loose and 03 stay Misc's rewards
+        let misc = after.iter().find(|p| p.1.is_none() && p.2.is_none()).cloned();
+        assert_eq!(misc, Some(("Misc".to_string(), None, None, 2)), "{after:?} (before {misc_before:?})");
+        assert!(!after.iter().any(|p| p.1.is_none() && p.2 == Some(3)), "{after:?}");
+
+        // the names of a year's cards don't count in Misc, nor Misc's in a year
+        assert_eq!(db::custom_month_known(&conn, id, Some("Patreon"), 2026, "Clips").unwrap(), None);
+
+        // nothing wants to move, the card's folder is Misc\<name>
+        let s = organize_collection(&conn, &coll.to_string_lossy(), |_, _, _| {}).unwrap();
+        assert_eq!(s.moved, 0, "errors: {:?}", s.errors);
+
+        // a reward put in the card moves into its folder
+        let card: i64 = conn
+            .query_row("SELECT id FROM periods WHERE year IS NULL AND month = ?1", [clips], |r| r.get(0))
+            .unwrap();
+        assert_eq!(db::period_custom_label(&conn, card).unwrap().as_deref(), Some("Clips"));
+        conn.execute("UPDATE rewards SET period_id = ?1 WHERE title = 'Loose'", [card]).unwrap();
+        let s = organize_collection(&conn, &coll.to_string_lossy(), |_, _, _| {}).unwrap();
+        assert_eq!(s.moved, 1, "errors: {:?}", s.errors);
+        assert!(nora.join("Misc/Clips/Loose/02.jpg").exists());
+        indexer::scan_root(&conn, &managed_root).unwrap();
+        assert!(periods_of(&conn).contains(&("Clips".to_string(), None, Some(13), 3)));
+
+        // renaming: the name goes on the card
+        db::rename_custom(&conn, id, Some("Patreon"), db::MISC_CARD_YEAR, Some(clips), "Videos").unwrap();
+        assert!(periods_of(&conn).contains(&("Videos".to_string(), None, Some(13), 3)));
+
+        // an empty card in Misc stays (the user deletes it)
+        let extra = db::custom_month(&conn, id, Some("Patreon"), db::MISC_CARD_YEAR, "Extras").unwrap();
+        assert_eq!(extra, 14);
+        let key = indexer::period_key("Nora", Some("Patreon"), None, Some(extra), None);
+        indexer::upsert_period(&conn, id, Some("Patreon"), None, Some(extra), None, "Extras", &key, false).unwrap();
+        db::delete_rewards(&conn, &[]).unwrap();
+        assert!(periods_of(&conn).contains(&("Extras".to_string(), None, Some(14), 0)));
 
         let _ = std::fs::remove_dir_all(&base);
     }

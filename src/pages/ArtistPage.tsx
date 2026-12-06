@@ -153,7 +153,8 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
   // the year it opens with (from a year's right-click "New → Folder")
   const [newFolderYear, setNewFolderYear] = useState<string | undefined>(undefined);
   // "New card" (monthly): a card with its own name in a year, maybe that year already
-  const [newCard, setNewCard] = useState<{ year?: number } | null>(null);
+  // year null = in Misc
+  const [newCard, setNewCard] = useState<{ year?: number | null } | null>(null);
   // place for the dateless grid's "Select" button next to Details
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const [platformPickerOpen, setPlatformPickerOpen] = useState(false);
@@ -531,19 +532,20 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
   const createCard = async (name: string, year?: string) => {
     setNewCard(null);
     if (!artist || !platform || !backed) return;
+    // a year, or empty = in Misc
     const typed = (year ?? "").trim();
-    if (!/^\d{4}$/.test(typed)) {
+    if (typed && !/^\d{4}$/.test(typed)) {
       showToast({ tone: "error", title: t("Couldn’t create the card"), detail: t("Pick a year for the card.") });
       return;
     }
     const plat = platform.name === "Unsorted" ? null : platform.name;
     try {
-      await api.addNamedCard(artist.id, plat, Number(typed), name);
+      await api.addNamedCard(artist.id, plat, typed ? Number(typed) : null, name);
       await refresh();
       showToast({
         tone: "success",
         title: tf("Created card “{name}”", { name }),
-        detail: `${plat ?? "Unsorted"} · ${typed}`,
+        detail: `${plat ?? "Unsorted"} · ${typed || t("Misc")}`,
       });
     } catch (e) {
       showToast({ tone: "error", title: t("Couldn’t create the card"), detail: `${e}` });
@@ -1709,13 +1711,17 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
             initial=""
             maxLength={NAMED_CARD_MAX}
             years={platformYears.filter((y): y is number => typeof y === "number" && y >= 1000)}
-            initialYear={String(
-              newCard.year ??
-                platformYears.find((y): y is number => typeof y === "number" && y >= 1000) ??
-                new Date().getFullYear(),
-            )}
+            initialYear={
+              newCard.year === null
+                ? ""
+                : String(
+                    newCard.year ??
+                      platformYears.find((y): y is number => typeof y === "number" && y >= 1000) ??
+                      new Date().getFullYear(),
+                  )
+            }
             hint={t(
-              "A card with its own name in the year, next to its months. It opens like a month. The folder is created on disk too.",
+              "A card with its own name in the year (or in Misc without a year), next to its months. It opens like a month. The folder is created on disk too.",
             )}
             onCreate={(name, year) => void createCard(name, year)}
             onClose={() => setNewCard(null)}
@@ -1850,7 +1856,7 @@ const NAMED_CARD_MAX = 15;
 
 /** A card with its own name in a real year of a monthly platform ("Videos"). */
 function isNamedCard(m: Month): boolean {
-  return m.year != null && m.year >= 1000 && m.month != null && m.month > 12 && !m.yearName;
+  return (m.year == null || m.year >= 1000) && m.month != null && m.month > 12 && !m.yearName;
 }
 
 function YearSection({
@@ -1885,7 +1891,7 @@ function YearSection({
   /** Monthly: the year can have cards with their own name beside its months. */
   namedCards: boolean;
   /** Monthly: make a named card in this year. */
-  onNewCard?: (year: number) => void;
+  onNewCard?: (year: number | null) => void;
   /** Make a folder in this year (its name or number, "" = Misc). */
   onNewFolder?: (year: string) => void;
   /** Custom style: this year's heading drags it. */
@@ -1939,10 +1945,12 @@ function YearSection({
   const rename = (name: string) => {
     const target = renaming;
     setRenaming(null);
-    if (year == null || !target) return;
+    if (!target) return;
     const month = target === "year" ? null : target.month;
+    // Misc itself has no name, its cards do (their names are kept under year 0)
+    if (year == null && month == null) return;
     void api
-      .renameCustomPeriod(artistId, platform === "Unsorted" ? null : platform, year, month, name)
+      .renameCustomPeriod(artistId, platform === "Unsorted" ? null : platform, year ?? 0, month, name)
       .then(onSdChanged)
       .catch((e) => showToast({ tone: "error", title: t("Couldn’t rename"), detail: `${e}` }));
   };
@@ -2097,7 +2105,7 @@ function YearSection({
             },
           ]
         : []),
-      ...(onNewCard && year != null && year >= 1000
+      ...(onNewCard && (year == null || year >= 1000)
         ? [{ label: t("Card"), icon: <SquarePlus className="h-4 w-4" />, onClick: () => onNewCard(year) }]
         : []),
     ];

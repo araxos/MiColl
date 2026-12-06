@@ -2664,7 +2664,7 @@ export const dict: Dict = {
   "New card": "Neue Karte",
   "New card…": "Neue Karte…",
   "A card with its own name in a year, like a month (e.g. Videos)": "Eine Karte mit eigenem Namen in einem Jahr, wie ein Monat (z. B. Videos)",
-  "A card with its own name in the year, next to its months. It opens like a month. The folder is created on disk too.": "Eine Karte mit eigenem Namen im Jahr, neben seinen Monaten. Sie öffnet sich wie ein Monat. Der Ordner wird auch auf der Festplatte angelegt.",
+  "A card with its own name in the year (or in Misc without a year), next to its months. It opens like a month. The folder is created on disk too.": "Eine Karte mit eigenem Namen im Jahr (ohne Jahr in Misc), neben seinen Monaten. Sie öffnet sich wie ein Monat. Der Ordner wird auch auf der Festplatte angelegt.",
   "Pick a year for the card.": "Wähle ein Jahr für die Karte.",
   "Created card “{name}”": "Karte „{name}“ angelegt",
   "Couldn’t create the card": "Karte konnte nicht angelegt werden",

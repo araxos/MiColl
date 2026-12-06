@@ -1329,6 +1329,13 @@ function ArtistCardBase({
             "!from-transparent !via-transparent [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_0_10px_rgba(0,0,0,0.7)]",
           // corruptruby frame: clear of the mark on the bottom edge
           rubyFrame && "z-[16] !pb-[15%]",
+          // cyberpunk frame: above the contact pins on the bottom edge (bottom is a % of
+          // the height, like the pins), the dark floor goes on below it to the edge
+          cyberFrame &&
+            cn(
+              "!bottom-[5.5%] after:absolute after:inset-x-0 after:top-full after:h-screen after:content-['']",
+              cardMeta ? "after:bg-black/85" : "after:bg-black/65",
+            ),
           // with hidden names fade the whole shadow with the text
           hideNames &&
             "opacity-0 transition-opacity duration-300 ease-out group-hover:opacity-100 group-focus-visible:opacity-100",

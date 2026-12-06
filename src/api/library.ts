@@ -2252,7 +2252,8 @@ export async function createReward(periodId: string, name: string): Promise<numb
 export async function addNamedCard(
   artistId: string,
   platform: string | null,
-  year: number,
+  /** null = in Misc */
+  year: number | null,
   name: string,
 ): Promise<number> {
   return invoke<number>("add_named_card", { artistId: Number(artistId), platform, year, name });

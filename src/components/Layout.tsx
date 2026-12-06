@@ -214,8 +214,12 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
         )}
 
         <div className="ml-auto flex items-center gap-2">
+          {/* the search field with the global search next to it, then the other icon
+              buttons: two groups with the row's gap (cyberpunk puts each on a plate,
+              index.css .hdr-find / .hdr-keys) */}
+          <div className="hdr-find flex items-center gap-2">
           {search && (
-            <div className="relative">
+            <div className="hdr-search relative">
               <Search
                 className={cn(
                   "pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-brand-300/70",
@@ -262,6 +266,16 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
               )}
             </div>
           )}
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => window.dispatchEvent(new CustomEvent("micoll:search"))}
+            title={tf("Global search — find any creator or reward ({key})", { key: comboLabel(searchKey) })}
+            className="ruby-keep-icon text-brand-300 hover:bg-brand-500/15 hover:text-brand-200"
+          >
+            <GlobeSearchIcon className="h-4 w-4" />
+          </Button>
+          </div>
           {/* the chrome the Pyre header icons are stroked with (index.css). In icon units,
               a box gradient would drop the straight lines of an icon */}
           {/* iridescent: the ink the top bar icons are drawn with (index.css) */}
@@ -289,15 +303,7 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
               </defs>
             </svg>
           )}
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => window.dispatchEvent(new CustomEvent("micoll:search"))}
-            title={tf("Global search — find any creator or reward ({key})", { key: comboLabel(searchKey) })}
-            className="ruby-keep-icon text-brand-300 hover:bg-brand-500/15 hover:text-brand-200"
-          >
-            <GlobeSearchIcon className="h-4 w-4" />
-          </Button>
+          <div className="hdr-keys flex items-center gap-2">
           {/* cinema mode button (the icon shows the state) */}
           {hideableShown && (
             <div className="relative flex items-center gap-2">
@@ -463,6 +469,7 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
           )}
           {/* minimize/close on every page (also on the lock screen) */}
           {tauri && <WindowControls />}
+          </div>
         </div>
         <AnimatePresence>
           {historyOpen && (

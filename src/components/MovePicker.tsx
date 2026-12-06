@@ -47,7 +47,7 @@ function destLabel(year: number | null, month: number | null): string {
  */
 function monthHint(m: { year: number | null; month: number | null; number?: number | null }): string {
   if (m.number != null) return "";
-  if (m.year == null) return "no date";
+  if (m.year == null) return m.month == null ? "no date" : "";
   if (m.month == null) return "whole year";
   return "";
 }

@@ -1416,6 +1416,12 @@ fn managed_month_dir(
         if let Some(m) = month {
             p = p.join(named(m).unwrap_or_else(|| format!("{:02}", m)));
         }
+    } else if let Some(m) = month.filter(|m| *m >= 13) {
+        // a named card in Misc: Misc\<name>
+        let id = db::named_cards_artist(conn, artist, platform).ok().flatten();
+        if let Some(name) = id.and_then(|id| db::custom_name(conn, id, platform, db::MISC_CARD_YEAR, m).ok().flatten()) {
+            p = p.join("Misc").join(organize::sanitize(&name));
+        }
     }
     Some(p)
 }
@@ -1443,7 +1449,7 @@ fn period_month_dir(conn: &rusqlite::Connection, period_id: i64) -> Option<std::
 }
 
 /// Where a named card of a monthly platform ("Videos") has its folder:
-/// <creator>\<platform>\<year>\<name>, wherever the creator's files are.
+/// <creator>\<platform>\<year or Misc>\<name>, wherever the creator's files are.
 fn named_card_dir(
     conn: &rusqlite::Connection,
     artist: &str,
@@ -1451,13 +1457,13 @@ fn named_card_dir(
     year: Option<i64>,
     month: Option<i64>,
 ) -> Option<std::path::PathBuf> {
-    let (y, m) = (year?, month?);
+    let m = month.filter(|m| year.is_some() || *m >= 13)?;
     let id = db::named_cards_artist(conn, artist, platform).ok().flatten()?;
-    let name = db::custom_name(conn, id, platform, y, m).ok().flatten()?;
+    let name = db::custom_name(conn, id, platform, db::names_year(year), m).ok().flatten()?;
     let dir = artist_dir_on_disk(conn, id, artist)?;
     Some(
         dir.join(organize::sanitize(platform.unwrap_or("Unsorted")))
-            .join(y.to_string())
+            .join(year.map(|y| y.to_string()).unwrap_or_else(|| "Misc".into()))
             .join(organize::sanitize(&name)),
     )
 }
@@ -1480,7 +1486,7 @@ fn add_named_card(
     db: State<Db>,
     artist_id: i64,
     platform: Option<String>,
-    year: i64,
+    year: Option<i64>,
     name: String,
 ) -> Result<i64, String> {
     let conn = db.conn();
@@ -1493,23 +1499,25 @@ fn add_named_card(
         return Err(format!("“{word}” looks like a date, pick another name."));
     }
     check_card_name(&word)?;
-    if db::real_year(&year.to_string()).is_none() {
-        return Err("Named cards go in a real year.".into());
+    // a real year, or none = Misc
+    if year.is_some_and(|y| db::real_year(&y.to_string()).is_none()) {
+        return Err("Named cards go in a real year or in Misc.".into());
     }
+    let names_year = db::names_year(year);
     let (artist, _) = db::artist_info(&conn, artist_id).map_err(map_err)?.ok_or("Creator not found.")?;
     if db::named_cards_artist(&conn, &artist, plat).map_err(map_err)?.is_none() {
         return Err("Named cards are for monthly platforms.".into());
     }
     // a name without its card (left from before) is simply used again
-    if let Some(m) = db::custom_month_known(&conn, artist_id, plat, year, &word).map_err(map_err)? {
-        let key = indexer::period_key(&artist, plat, Some(year), Some(m), None);
+    if let Some(m) = db::custom_month_known(&conn, artist_id, plat, names_year, &word).map_err(map_err)? {
+        let key = indexer::period_key(&artist, plat, year, Some(m), None);
         if db::period_id_by_key(&conn, &key).map_err(map_err)?.is_some() {
             return Err(format!("“{word}” already exists."));
         }
     }
-    let m = db::custom_month(&conn, artist_id, plat, year, &word).map_err(map_err)?;
-    let id = ensure_period_in(&conn, artist_id, plat, Some(year), Some(m), None)?;
-    if let Some(dir) = named_card_dir(&conn, &artist, plat, Some(year), Some(m)) {
+    let m = db::custom_month(&conn, artist_id, plat, names_year, &word).map_err(map_err)?;
+    let id = ensure_period_in(&conn, artist_id, plat, year, Some(m), None)?;
+    if let Some(dir) = named_card_dir(&conn, &artist, plat, year, Some(m)) {
         if std::fs::create_dir_all(&dir).is_ok() {
             allow_asset_dir(&app, &dir.to_string_lossy());
         }
@@ -1524,7 +1532,8 @@ type NamedCard = (i64, Option<String>, i64, i64, Option<std::path::PathBuf>);
 /// The named card behind a period, if it is one.
 fn named_card_of(conn: &rusqlite::Connection, period_id: i64) -> Option<NamedCard> {
     let (artist, platform, year, month, _) = db::period_scope(conn, period_id).ok().flatten()?;
-    let (y, m) = (year?, month.filter(|m| *m >= 13)?);
+    // y: the year its name is kept under (Misc's cards: db::MISC_CARD_YEAR)
+    let (y, m) = (db::names_year(year), month.filter(|m| *m >= 13)?);
     let id = db::named_cards_artist(conn, &artist, platform.as_deref()).ok().flatten()?;
     db::custom_name(conn, id, platform.as_deref(), y, m).ok().flatten()?;
     let dir = named_card_dir(conn, &artist, platform.as_deref(), year, month);
@@ -1657,7 +1666,7 @@ fn add_break(
         (Some(y), m) => db::custom_label(conn, artist_id, platform, y, m)
             .map_err(map_err)?
             .unwrap_or_else(|| indexer::fmt_label(y, m)),
-        _ => "Misc".to_string(),
+        (None, m) => db::misc_label(conn, artist_id, platform, m).map_err(map_err)?,
     };
     let key = indexer::period_key(&artist_name, platform, year, month, None);
     db::upsert_skipped_period(conn, artist_id, platform, year, month, &label, &key).map_err(map_err)?;
@@ -3014,7 +3023,7 @@ fn ensure_period_in(
         (None, Some(y)) => db::custom_label(conn, artist_id, platform, y, month)
             .map_err(map_err)?
             .unwrap_or_else(|| indexer::fmt_label(y, month)),
-        (None, None) => "Misc".to_string(),
+        (None, None) => db::misc_label(conn, artist_id, platform, month).map_err(map_err)?,
     };
     indexer::upsert_period(conn, artist_id, platform, year, month, number, &label, &key, platform.is_none())
         .map_err(map_err)
@@ -3092,9 +3101,17 @@ fn rename_custom_period(
     if month.is_some() && db::named_cards_artist(&conn, &artist, plat).map_err(map_err)?.is_some() {
         check_card_name(&new)?;
     }
-    let year_dir = db::custom_name(&conn, artist_id, plat, year, 0)
-        .map_err(map_err)?
-        .unwrap_or_else(|| year.to_string());
+    // a card in Misc: its names are under db::MISC_CARD_YEAR, its folder in "Misc"
+    if year == db::MISC_CARD_YEAR && month.is_none() {
+        return Err("Misc can’t be renamed.".into());
+    }
+    let year_dir = if year == db::MISC_CARD_YEAR {
+        "Misc".to_string()
+    } else {
+        db::custom_name(&conn, artist_id, plat, year, 0)
+            .map_err(map_err)?
+            .unwrap_or_else(|| year.to_string())
+    };
     let old = match month {
         None => year_dir.clone(),
         Some(m) => db::custom_name(&conn, artist_id, plat, year, m)
@@ -5122,7 +5139,7 @@ fn seed_period(
     let label = match year {
         Some(y) => db::custom_label(conn, artist_id, Some(platform), y, month)?
             .unwrap_or_else(|| indexer::fmt_label(y, month)),
-        None => "Misc".to_string(),
+        None => db::misc_label(conn, artist_id, Some(platform), month)?,
     };
     indexer::upsert_period(conn, artist_id, Some(platform), year, month, None, &label, &key, false)?;
     Ok(())

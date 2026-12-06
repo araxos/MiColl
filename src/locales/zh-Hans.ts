@@ -2628,7 +2628,7 @@ export const dict: Dict = {
   "New card": "新卡片",
   "New card…": "新卡片…",
   "A card with its own name in a year, like a month (e.g. Videos)": "年份中带自定义名称的卡片，像月份一样（例如：视频）",
-  "A card with its own name in the year, next to its months. It opens like a month. The folder is created on disk too.": "年份中带自定义名称的卡片，位于各月份旁边。它像月份一样打开。磁盘上也会创建该文件夹。",
+  "A card with its own name in the year (or in Misc without a year), next to its months. It opens like a month. The folder is created on disk too.": "年份中带自定义名称的卡片（不选年份则放入 Misc），位于各月份旁边。它像月份一样打开。磁盘上也会创建该文件夹。",
   "Pick a year for the card.": "请为卡片选择年份。",
   "Created card “{name}”": "已创建卡片“{name}”",
   "Couldn’t create the card": "无法创建卡片",

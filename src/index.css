@@ -4493,9 +4493,35 @@ html[data-classic-luxe="1"] .side-rail {
 [data-accent="cyberpunk"] .app-blobs {
   display: none;
 }
+/* The top bar's colour: yellow, or the cyberpunk logo's colour while it's animated
+   (CyberLogo sets data-cp-logo). Registered so the change fades. */
+@property --cp-bar {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #fcee0a;
+}
+:root[data-accent="cyberpunk"] {
+  --cp-bar: #fcee0a;
+  transition: --cp-bar 0.6s ease;
+}
+:root[data-accent="cyberpunk"][data-cp-logo="cyan"] {
+  --cp-bar: #00e5ff;
+}
+:root[data-accent="cyberpunk"][data-cp-logo="pink"] {
+  --cp-bar: #ff2bd6;
+}
+[data-accent="cyberpunk"] .app-header {
+  border-bottom-color: color-mix(in srgb, var(--cp-bar) 22%, transparent);
+  background-image: linear-gradient(
+    to right,
+    color-mix(in srgb, color-mix(in srgb, var(--cp-bar) 32%, #000) 35%, transparent),
+    rgba(9, 9, 11, 0.55),
+    color-mix(in srgb, color-mix(in srgb, var(--cp-bar) 32%, #000) 30%, transparent)
+  );
+}
 [data-accent="cyberpunk"] .app-wallpaper {
   background-image:
-    radial-gradient(circle 45vh at 8% 0%, rgba(252, 238, 10, 0.16), transparent 62%),
+    radial-gradient(circle 45vh at 8% 0%, color-mix(in srgb, var(--cp-bar) 16%, transparent), transparent 62%),
     radial-gradient(circle 38vh at 92% 92%, rgba(57, 255, 20, 0.1), transparent 62%),
     radial-gradient(circle 30vh at 90% 8%, rgba(0, 229, 255, 0.1), transparent 62%);
   background-repeat: no-repeat;
@@ -7443,6 +7469,110 @@ img {
   color: #fff35c;
 }
 
+/* ---- Cyberpunk: the viewer's top right buttons ----------------------------- */
+/* No boxes: glowing blue icons in one group held by two blue corner brackets (top left,
+   bottom right), the active one yellow with a dot under it. Close stands apart, red, in
+   two red brackets of its own. Only in .viewer-top, the other icon buttons (selection
+   row) keep their squares. */
+[data-accent="cyberpunk"] .micoll-viewer .viewer-top {
+  gap: 14px;
+}
+[data-accent="cyberpunk"] .micoll-viewer .viewer-keys {
+  gap: 2px;
+  padding: 4px 8px;
+  background:
+    linear-gradient(#00f0ff, #00f0ff) 0 0 / 10px 1.5px,
+    linear-gradient(#00f0ff, #00f0ff) 0 0 / 1.5px 10px,
+    linear-gradient(#00f0ff, #00f0ff) 100% 100% / 10px 1.5px,
+    linear-gradient(#00f0ff, #00f0ff) 100% 100% / 1.5px 10px;
+  background-repeat: no-repeat;
+}
+[data-accent="cyberpunk"] .micoll-viewer .viewer-top .viewer-icon-btn {
+  position: relative;
+  width: 36px;
+  height: 34px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  color: #00f0ff;
+  filter: drop-shadow(0 0 5px rgba(0, 240, 255, 0.75));
+  transition:
+    color 0.15s,
+    filter 0.15s;
+}
+[data-accent="cyberpunk"] .micoll-viewer .viewer-top .viewer-icon-btn:hover {
+  background: none;
+  border-color: transparent;
+  color: #b8fbff;
+  filter: drop-shadow(0 0 7px rgba(0, 240, 255, 0.95));
+}
+[data-accent="cyberpunk"] .micoll-viewer .viewer-top .viewer-icon-btn[data-active] {
+  background: none;
+  box-shadow: none;
+  color: #fcee0a;
+  filter: drop-shadow(0 0 6px rgba(252, 238, 10, 0.85));
+}
+[data-accent="cyberpunk"] .micoll-viewer .viewer-top .viewer-icon-btn[data-active]::after {
+  content: "";
+  position: absolute;
+  bottom: 1px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  translate: -50% 0;
+  background: #fcee0a;
+}
+[data-accent="cyberpunk"] .micoll-viewer .viewer-top .viewer-close {
+  width: 42px;
+  height: 42px;
+  color: #ff003c;
+  filter: drop-shadow(0 0 5px rgba(255, 0, 60, 0.8));
+  background:
+    linear-gradient(#ff003c, #ff003c) 0 0 / 10px 1.5px,
+    linear-gradient(#ff003c, #ff003c) 0 0 / 1.5px 10px,
+    linear-gradient(#ff003c, #ff003c) 100% 100% / 10px 1.5px,
+    linear-gradient(#ff003c, #ff003c) 100% 100% / 1.5px 10px;
+  background-repeat: no-repeat;
+}
+[data-accent="cyberpunk"] .micoll-viewer .viewer-top .viewer-close:hover {
+  background:
+    linear-gradient(#ff003c, #ff003c) 0 0 / 10px 1.5px,
+    linear-gradient(#ff003c, #ff003c) 0 0 / 1.5px 10px,
+    linear-gradient(#ff003c, #ff003c) 100% 100% / 10px 1.5px,
+    linear-gradient(#ff003c, #ff003c) 100% 100% / 1.5px 10px;
+  background-repeat: no-repeat;
+  color: #ff5c7a;
+  filter: drop-shadow(0 0 8px rgba(255, 0, 60, 1));
+}
+
+/* ---- The viewer's Previous / Next arrows ---------------------------------- */
+/* The cyberpunk arrow (CyberArrow) only shows there; there the button has no box, like
+   iridescent's light ones: just the arrow in HUD blue with a red ghost beside it. */
+.micoll-viewer .viewer-arrow .cp-arrow {
+  display: none;
+}
+[data-accent="cyberpunk"] .micoll-viewer .viewer-arrow .viewer-arrow-std {
+  display: none;
+}
+[data-accent="cyberpunk"] .micoll-viewer .viewer-arrow .cp-arrow {
+  display: block;
+  filter: drop-shadow(-1.5px 0 rgba(255, 0, 60, 0.6)) drop-shadow(0 0 6px rgba(0, 240, 255, 0.35));
+}
+[data-accent="cyberpunk"] .micoll-viewer .viewer-icon-btn.viewer-arrow {
+  width: 2.5rem;
+  height: 3rem;
+  border: 0;
+  background: none;
+  backdrop-filter: none;
+  color: #00f0ff;
+}
+[data-accent="cyberpunk"] .micoll-viewer .viewer-icon-btn.viewer-arrow:hover {
+  background: none;
+  color: #fcee0a;
+}
+
 /* ---- Cyberpunk: what sits ON the acid-yellow fill ---------------------- */
 /* Everything filled with the brand color in the editor is yellow on cyberpunk,
    so the white text becomes near-black. Not for .viewer-icon-btn (those are
@@ -8164,35 +8294,37 @@ img {
    data-sel = chosen. They never appear together, so one look serves both.
    Unlayered so they beat the ring-* / bg-* utilities. */
 
-/* cyberpunk: hard cell with a cut corner, chosen ones get a yellow rim and glow inside.
-   Both are layers OVER the picture: an inset box-shadow on the tile itself is painted
-   under its image, so it never showed (and the cut clips outer shadows). */
+/* cyberpunk: square cells; the chosen one (current, or picked while selecting) is a neon
+   tube: a thin blue line glowing inside and out, a red tick bottom left, and in the strip
+   a touch bigger. Unlayered so the box-shadow beats the ring-* utilities. */
 [data-accent="cyberpunk"] .micoll-viewer .viewer-thumb {
   border-radius: 0;
-  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
 }
+[data-accent="cyberpunk"] .micoll-viewer .viewer-thumb:is([data-sel], [data-current]) {
+  z-index: 2;
+  box-shadow:
+    0 0 0 1.5px #00f0ff,
+    0 0 12px 1px rgba(0, 240, 255, 0.75);
+}
+/* the glow inside lies over the picture (an inset shadow on the tile is painted under it) */
 [data-accent="cyberpunk"] .micoll-viewer .viewer-thumb:is([data-sel], [data-current])::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  box-shadow: inset 0 0 14px rgba(252, 238, 10, 0.45);
+  box-shadow: inset 0 0 10px rgba(0, 240, 255, 0.5);
 }
-/* the rim follows the cut corners: the cell's outline minus the same shape 2.5px in */
+[data-accent="cyberpunk"] .micoll-viewer .viewer-thumb.h-14:is([data-sel], [data-current]) {
+  transform: scale(1.08);
+}
 [data-accent="cyberpunk"] .micoll-viewer .viewer-thumb:is([data-sel], [data-current])::after {
   content: "";
   position: absolute;
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  background: #fcee0a;
-  clip-path: polygon(
-    evenodd,
-    6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px, 6px 0,
-    7px 2.5px, 2.5px 7px, 2.5px calc(100% - 2.5px), calc(100% - 7px) calc(100% - 2.5px),
-    calc(100% - 2.5px) calc(100% - 7px), calc(100% - 2.5px) 2.5px, 7px 2.5px
-  );
+  background: linear-gradient(#ff003c, #ff003c) 0 100% / 10px 3px no-repeat;
 }
 /* the tick box and the versions icon stay above the rim and glow */
 [data-accent="cyberpunk"] .micoll-viewer :is(.viewer-thumb-check, .viewer-thumb-versions) {
@@ -10349,66 +10481,129 @@ html[data-animations="on"]:is([data-accent="original"], [data-accent="purple"], 
   }
 }
 
-/* ---- Cyberpunk: Create Card ---------------------------------------------- */
-/* Extruded like the settings titles (a cyan, then a black layer behind it), a cyan
-   HUD tick on the top edge. Hover "hacks" it: the extrusion splits into magenta and
-   cyan, the button twitches, colour-torn slices flash through it and the label
-   decrypts itself (CyberScramble). The burst sits at the start of a 2.4 s loop, so
-   it keeps re-glitching now and then while the mouse stays. */
+/* ---- Cyberpunk: the dashboard's Creators row ------------------------------ */
+/* No box: "Creators" in the cut font, torn into red and blue, the controls without
+   frames (HUD blue icons, slanted dividers), Create Card in yellow brackets, and one long
+   line under the row that runs from red into blue, a row of red blocks at its start.
+   The row has to stay one line down to the smallest window (940px), so it's tighter
+   than the other themes and drops the "Sort:" / "Class:" labels when narrow. */
+[data-accent="cyberpunk"] .cp-dash-bar::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, #ff4a5a, #ff4a5a 35%, rgba(94, 246, 255, 0.7) 75%, transparent);
+}
+[data-accent="cyberpunk"] .cp-dash-bar::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -2px;
+  width: 74px;
+  height: 5px;
+  pointer-events: none;
+  background: repeating-linear-gradient(90deg, #ff4a5a 0 10px, transparent 10px 14px);
+}
+[data-accent="cyberpunk"] .cp-dash-bar {
+  column-gap: 10px;
+}
+[data-accent="cyberpunk"] .cp-dash-title {
+  font-family: "MiColl Cut", var(--font-sans);
+  font-weight: 400;
+  font-size: 1.6rem;
+  letter-spacing: 0.02em;
+  text-shadow:
+    -2px 0 rgba(255, 43, 74, 0.85),
+    2px 0 rgba(0, 229, 255, 0.75);
+}
+/* the count in the normal font, the cut one has no brackets */
+[data-accent="cyberpunk"] .cp-dash-title span {
+  font-family: var(--font-sans);
+  color: #5ef6ff;
+  text-shadow: none;
+}
+[data-accent="cyberpunk"] .cp-blue {
+  border-color: transparent;
+  background: none;
+  color: #5ef6ff;
+}
+[data-accent="cyberpunk"] .cp-blue:hover:not(:disabled) {
+  background-color: rgba(94, 246, 255, 0.12);
+  color: #c9fcff;
+}
+[data-accent="cyberpunk"] .cp-sortbar {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+[data-accent="cyberpunk"] .cp-sortbar button {
+  border-radius: 0;
+  padding-inline: 11px;
+}
+[data-accent="cyberpunk"] .cp-sortbar button:hover {
+  background-color: rgba(94, 246, 255, 0.12);
+}
+[data-accent="cyberpunk"] .cp-sortbar button > svg.text-brand-300 {
+  color: #5ef6ff;
+}
+[data-accent="cyberpunk"] .cp-sortbar .sortbar-sep {
+  background-color: rgba(94, 246, 255, 0.45);
+  transform: skewX(-22deg);
+}
 [data-accent="cyberpunk"] .cp-create {
   position: relative;
   overflow: visible;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  font-weight: 700;
-  /* a few px smaller than the md button, the extrusion adds visual size */
-  height: 2.125rem;
-  padding: 0 0.8rem;
+  height: 2.25rem;
+  padding: 0 0.5rem;
   gap: 0.375rem;
+  border: 0;
+  background: none;
+  color: #fcee0a;
   font-size: 0.8rem;
-  box-shadow:
-    2px 2px 0 #00e5ff,
-    4px 4px 0 #0a0a0a,
-    0 0 14px rgba(252, 238, 10, 0.3);
-  transition: box-shadow 0.15s steps(2);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-shadow: 0 0 8px rgba(252, 238, 10, 0.5);
+  box-shadow: inset 0 -2px 0 #fcee0a;
+  transition:
+    background-color 0.15s,
+    box-shadow 0.15s steps(2);
 }
-[data-accent="cyberpunk"] .cp-create::before {
-  content: "";
-  position: absolute;
-  left: 8px;
-  top: -4px;
-  width: 22px;
-  height: 3px;
-  background: #00e5ff;
-  box-shadow: 26px 0 0 -0.5px rgba(0, 229, 255, 0.45);
-  pointer-events: none;
+[data-accent="cyberpunk"] .cp-create .cp-br {
+  font-weight: 400;
 }
+/* colour-torn slices that flash through it on hover */
 [data-accent="cyberpunk"] .cp-create::after {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
   opacity: 0;
-  background:
-    linear-gradient(
-      180deg,
-      transparent 0 22%,
-      rgba(0, 229, 255, 0.95) 22% 30%,
-      transparent 30% 58%,
-      rgba(255, 43, 214, 0.9) 58% 64%,
-      transparent 64%
-    );
+  background: linear-gradient(
+    180deg,
+    transparent 0 22%,
+    rgba(0, 229, 255, 0.95) 22% 30%,
+    transparent 30% 58%,
+    rgba(255, 43, 214, 0.9) 58% 64%,
+    transparent 64%
+  );
   mix-blend-mode: hard-light;
 }
+/* Hover "hacks" it like before: the edges split into magenta and cyan, the text tears,
+   it twitches and the slices flash. The burst sits at the start of a 2.4 s loop, so it
+   keeps re-glitching now and then while the mouse stays. */
 [data-accent="cyberpunk"] .cp-create:hover:not(:disabled) {
+  background-color: rgba(252, 238, 10, 0.1);
+  color: #fff35c;
   box-shadow:
-    -2px -1.5px 0 #ff2bd6,
-    2px 2px 0 #00e5ff,
-    4px 4px 0 #0a0a0a,
-    0 0 20px rgba(252, 238, 10, 0.5);
+    inset 0 -2px 0 #fcee0a,
+    -2px 2px 0 rgba(255, 43, 214, 0.85),
+    2px 3px 0 rgba(0, 229, 255, 0.85);
   text-shadow:
     1.5px 0 0 rgba(255, 43, 214, 0.8),
-    -1.5px 0 0 rgba(0, 229, 255, 0.8);
+    -1.5px 0 0 rgba(0, 229, 255, 0.8),
+    0 0 8px rgba(252, 238, 10, 0.5);
   animation: cp-create-twitch 2.4s steps(1) infinite;
 }
 [data-accent="cyberpunk"] .cp-create:hover:not(:disabled)::after {
@@ -10473,46 +10668,122 @@ html[data-animations="on"]:is([data-accent="original"], [data-accent="purple"], 
     animation: none;
   }
 }
-
-/* ---- Cyberpunk: the dashboard's red glow band ---------------------------- */
-/* From right under the top bar to just below "Creators (n)": a lit red line along the
-   top, brightest in the middle and fading out toward both ends, and a see-through red
-   glow hanging down from it that also fades toward the sides and the bottom. */
-[data-accent="cyberpunk"] .cp-dash-glow {
-  background:
-    radial-gradient(
-      55% 100% at 50% 0%,
-      rgba(255, 46, 66, 0.2) 0%,
-      rgba(255, 46, 66, 0.08) 50%,
-      transparent 100%
-    ),
-    linear-gradient(180deg, rgba(255, 46, 66, 0.06), transparent 85%);
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
-  mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+/* narrower windows: no "Sort:" / "Class:", then smaller and tighter */
+@media (max-width: 1350px) {
+  [data-accent="cyberpunk"] .cp-sortbar .sortbar-k {
+    display: none;
+  }
 }
-/* the line, and a blurred copy of it as its glow */
-[data-accent="cyberpunk"] .cp-dash-glow::before,
-[data-accent="cyberpunk"] .cp-dash-glow::after {
+@media (max-width: 1100px) {
+  [data-accent="cyberpunk"] .cp-dash-bar {
+    column-gap: 8px;
+  }
+  [data-accent="cyberpunk"] .cp-dash-bar > div {
+    gap: 4px;
+  }
+  [data-accent="cyberpunk"] .cp-dash-title {
+    font-size: 1.35rem;
+  }
+  [data-accent="cyberpunk"] .cp-sortbar button {
+    padding-inline: 8px;
+  }
+  [data-accent="cyberpunk"] .cp-blue {
+    width: 32px;
+  }
+}
+@media (max-width: 1000px) {
+  [data-accent="cyberpunk"] .cp-dash-title {
+    font-size: 1.15rem;
+  }
+  [data-accent="cyberpunk"] .cp-sortbar button {
+    padding-inline: 6px;
+  }
+  [data-accent="cyberpunk"] .cp-create {
+    letter-spacing: 0.02em;
+  }
+}
+
+/* ---- Cyberpunk: the top bar's search and icon buttons ----------------------- */
+/* Two plates like the game menu's keys: the search field with the global search, and
+   the other icon buttons together (Layout .hdr-find / .hdr-keys). Thin red frame, a lit red bar on the left, the bottom
+   right corner cut. The plate is drawn by ::before (the frame) and ::after (the face),
+   both clipped to the cut shape, so the element itself isn't clipped: the hint bubble
+   under the cinema button and the count badges can still reach outside. */
+[data-accent="cyberpunk"] .app-header :is(.hdr-find, .hdr-keys) {
+  position: relative;
+  isolation: isolate;
+  --cut: 9px;
+}
+[data-accent="cyberpunk"] .app-header :is(.hdr-find, .hdr-keys)::before,
+[data-accent="cyberpunk"] .app-header :is(.hdr-find, .hdr-keys)::after {
   content: "";
   position: absolute;
-  inset: 0 0 auto 0;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 70, 86, 0.35) 15%,
-    #ff4a5a 50%,
-    rgba(255, 70, 86, 0.35) 85%,
-    transparent 100%
-  );
+  z-index: -1;
+  pointer-events: none;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%);
 }
-[data-accent="cyberpunk"] .cp-dash-glow::before {
-  height: 1.5px;
+[data-accent="cyberpunk"] .app-header :is(.hdr-find, .hdr-keys)::before {
+  inset: 0;
+  background: rgba(255, 74, 90, 0.5);
+  transition: background-color 0.15s;
 }
-[data-accent="cyberpunk"] .cp-dash-glow::after {
-  height: 8px;
-  top: -3px;
-  filter: blur(5px);
-  opacity: 0.75;
+[data-accent="cyberpunk"] .app-header :is(.hdr-find, .hdr-keys)::after {
+  inset: 1px;
+  --cut: 8.6px;
+  background: linear-gradient(90deg, #ff4a5a 0 2px, rgba(14, 5, 9, 0.82) 2px);
+}
+[data-accent="cyberpunk"] .app-header .hdr-find:focus-within::before {
+  background: #ff4a5a;
+}
+[data-accent="cyberpunk"] .app-header .hdr-search input {
+  height: 34px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+[data-accent="cyberpunk"] .app-header .hdr-search :is(svg.pointer-events-none, button.absolute) {
+  color: #5ef6ff;
+}
+[data-accent="cyberpunk"] .app-header .hdr-find {
+  gap: 0;
+  padding-right: 3px;
+}
+[data-accent="cyberpunk"] .app-header .hdr-keys {
+  gap: 0;
+  padding: 2px 3px 2px 5px;
+}
+[data-accent="cyberpunk"] .app-header :is(.hdr-find, .hdr-keys) button.h-9.w-9 {
+  height: 30px;
+  width: 34px;
+  border: 0;
+  /* a thin blue divider before every key but the first */
+  border-left: 1px solid rgba(94, 246, 255, 0.18);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: #5ef6ff;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+[data-accent="cyberpunk"] .app-header .hdr-keys > button.h-9.w-9:first-child,
+[data-accent="cyberpunk"] .app-header .hdr-keys > :first-child button.h-9.w-9,
+[data-accent="cyberpunk"] .app-header .hdr-find > button.h-9.w-9:first-child {
+  border-left-color: transparent;
+}
+/* close keeps its red hover */
+[data-accent="cyberpunk"] .app-header :is(.hdr-find, .hdr-keys) button.h-9.w-9:hover:not(:disabled):not([class*="hover:bg-rose"]) {
+  background-color: rgba(94, 246, 255, 0.17);
+  color: #c9fcff;
+}
+/* the last key sits in the cut corner: its hover fill is cut there too */
+[data-accent="cyberpunk"] .app-header :is(.hdr-find, .hdr-keys) > button.h-9.w-9:last-child {
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%);
+}
+[data-accent="cyberpunk"] .app-header .hdr-keys button.h-9.w-9[data-lit] {
+  background-color: rgba(94, 246, 255, 0.18);
+  box-shadow: inset 0 -2px 0 #5ef6ff;
 }
 
 /* ---- Cyberpunk: the creator page's HUD plate ----------------------------- */

@@ -11,7 +11,7 @@ import cyberpunkIconUrl from "@/assets/icons/micoll-icon-cyberpunk.svg";
  * magenta), no plate behind it, always a little torn (colour ghosts, a twitch now
  * and then). Every 20-60 s it glitches hard and comes out in the next colour; hovering
  * skips the wait and fires the glitch right away. While the app idles nothing is
- * scheduled.
+ * scheduled. The top bar takes on the logo's colour (data-cp-logo on <html>, index.css).
  */
 
 const COLORS = ["yellow", "cyan", "pink"] as const;
@@ -62,6 +62,19 @@ export function CyberLogo() {
   }, [pref, live, burst, fire, color]);
 
   useEffect(() => clearAll, []);
+
+  // the top bar follows the colour (only while the mark is animated, else it stays yellow)
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!pref) {
+      delete root.dataset.cpLogo;
+      return;
+    }
+    root.dataset.cpLogo = COLORS[color];
+    return () => {
+      delete root.dataset.cpLogo;
+    };
+  }, [pref, color]);
 
   if (!pref) {
     return <img src={cyberpunkIconUrl} alt="" draggable={false} className="h-8 w-8" />;

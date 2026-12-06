@@ -5,8 +5,6 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
-  ZoomIn,
-  ZoomOut,
   Play,
   Pause,
   Shuffle,
@@ -2136,23 +2134,12 @@ export function ImageViewer({
             )}
           </div>
         </div>
-        <div className="flex items-center gap-1">
+        {/* viewer-top / viewer-keys / viewer-close: hooks for cyberpunk (index.css), the
+            keys as one group and Close apart; same gaps as one row elsewhere */}
+        <div className="viewer-top flex items-center gap-1">
+          <div className="viewer-keys flex items-center gap-1">
           {items.length > 1 && (
             <SortControl field={sortField} dir={sortDir} onPick={pickSort} />
-          )}
-          {/* a video has its loop, speed … in its own controls (VideoPlayer) */}
-          {isVideo || gridOn || comfy || isArchive ? null : (
-            <>
-              <ViewerBtn onClick={() => zoomCenter(1 / 1.25)} title={t("Zoom out (−)")}>
-                <ZoomOut className="h-5 w-5" />
-              </ViewerBtn>
-              <span className="w-12 text-center text-xs tabular-nums text-zinc-400">
-                {Math.round(view.scale * 100)}%
-              </span>
-              <ViewerBtn onClick={() => zoomCenter(1.25)} title={t("Zoom in (+)")}>
-                <ZoomIn className="h-5 w-5" />
-              </ViewerBtn>
-            </>
           )}
           {!gridOn && !isVideo && !isArchive && current.path && isTauri() && (
             <ViewerBtn onClick={() => setEditing(true)} title={t("Edit (object remover)")}>
@@ -2266,7 +2253,8 @@ export function ImageViewer({
           >
             <HelpCircle className="h-5 w-5" />
           </ViewerBtn>
-          <ViewerBtn onClick={requestClose} title={t("Close (Esc)")}>
+          </div>
+          <ViewerBtn onClick={requestClose} title={t("Close (Esc)")} className="viewer-close">
             <X className="h-5 w-5" />
           </ViewerBtn>
         </div>
@@ -2447,12 +2435,14 @@ export function ImageViewer({
           comfy ? "absolute inset-0 flex" : "relative flex flex-1",
         )}
       >
+        {/* viewer-arrow: cyberpunk draws its own arrow without a box (index.css) */}
         <ViewerBtn
           onClick={() => go(-1)}
-          className={cn("absolute left-4 top-1/2 z-10 -translate-y-1/2", arrowFade)}
+          className={cn("viewer-arrow absolute left-4 top-1/2 z-10 -translate-y-1/2", arrowFade)}
           title={t("Previous (←)")}
         >
-          <ChevronLeft className="h-7 w-7" />
+          <ChevronLeft className="viewer-arrow-std h-7 w-7" />
+          <CyberArrow />
         </ViewerBtn>
 
         <AnimatePresence key={stageGen} custom={dir} mode={slide ? "sync" : "wait"} initial={false}>
@@ -2611,10 +2601,11 @@ export function ImageViewer({
 
         <ViewerBtn
           onClick={() => go(1)}
-          className={cn("absolute right-4 top-1/2 z-10 -translate-y-1/2", arrowFade)}
+          className={cn("viewer-arrow absolute right-4 top-1/2 z-10 -translate-y-1/2", arrowFade)}
           title={t("Next (→)")}
         >
-          <ChevronRight className="h-7 w-7" />
+          <ChevronRight className="viewer-arrow-std h-7 w-7" />
+          <CyberArrow right />
         </ViewerBtn>
       </div>
 
@@ -3672,6 +3663,27 @@ function VersionRow({
         </button>
       )}
     </div>
+  );
+}
+
+/**
+ * The cyberpunk arrow for Previous / Next (hidden on the other themes, index.css
+ * .viewer-arrow): a hard chevron with a thin one trailing behind it.
+ */
+function CyberArrow({ right = false }: { right?: boolean }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 32 48"
+      className="cp-arrow h-10 w-7"
+      style={right ? { transform: "scaleX(-1)" } : undefined}
+      fill="none"
+      strokeLinecap="square"
+      strokeLinejoin="miter"
+    >
+      <polyline points="22,6 8,24 22,42" stroke="currentColor" strokeWidth={3} />
+      <polyline points="29,15 22,24 29,33" stroke="currentColor" strokeWidth={1.5} opacity={0.5} />
+    </svg>
   );
 }
 

@@ -13,6 +13,10 @@ import { useFx, useFxIdle } from "@/lib/fx";
 export const CARD_CLIP =
   "polygon(0.588% 5.833%, 8.235% 0.417%, 69.412% 0.417%, 73.529% 3.333%, 99.412% 3.333%, 99.412% 80.833%, 94.118% 84.583%, 94.118% 99.583%, 29.412% 99.583%, 25.294% 96.667%, 0.588% 96.667%)";
 
+/** Fine contact lines along the bottom edge (memory chip look): many thin lines close
+ * together, standing on the bottom edge (y 474), every third one a bit longer. */
+const PINS = Array.from({ length: 30 }, (_, i) => ({ x: 108 + i * 7, h: i % 3 === 0 ? 22 : 15 }));
+
 const OUTLINE =
   "M2,28 L28,2 L236,2 L250,16 L338,16 L338,388 L320,406 L320,478 L100,478 L86,464 L2,464 Z";
 
@@ -23,15 +27,16 @@ function Frame({ color }: { color: string }) {
       <path d={OUTLINE} />
       {/* line inside the top-left corner */}
       <path d="M10,34 L34,10 L232,10" strokeWidth={2} opacity={0.55} vectorEffect="non-scaling-stroke" />
-      {/* crossed socket bottom left */}
-      <rect x={14} y={374} width={22} height={22} vectorEffect="non-scaling-stroke" />
-      <path d="M14,374 L36,396 M36,374 L14,396" strokeWidth={2} vectorEffect="non-scaling-stroke" />
       {/* tabs on the right edge */}
       <rect x={322} y={296} width={14} height={30} fill={color} stroke="none" />
       <rect x={326} y={60} width={6} height={6} fill={color} stroke="none" />
-      {/* chevron and dashes along the bottom */}
-      <path d="M168,478 L178,466 L188,478" vectorEffect="non-scaling-stroke" />
-      <path d="M212,470 L226,470 M234,470 L240,470" vectorEffect="non-scaling-stroke" />
+      {/* the contact lines along the bottom, like a memory chip */}
+      <path
+        d={PINS.map((p) => `M${p.x},474 L${p.x},${474 - p.h}`).join(" ")}
+        strokeWidth={1}
+        opacity={0.85}
+        vectorEffect="non-scaling-stroke"
+      />
       <path d="M330,404 L330,440" vectorEffect="non-scaling-stroke" />
     </g>
   );

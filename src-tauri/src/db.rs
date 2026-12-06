@@ -1095,6 +1095,29 @@ pub fn set_platform_release_style(
 /// Month numbers 1-12 are real months ("03"), so named ones start above.
 const FIRST_NAMED_MONTH: i64 = 13;
 
+/// Where the names of the named cards in Misc are kept: Misc has no year, its cards'
+/// names go under year 0 (no real or custom year is ever 0).
+pub const MISC_CARD_YEAR: i64 = 0;
+
+/// The year a period's names are kept under: its own, Misc's for none.
+pub fn names_year(year: Option<i64>) -> i64 {
+    year.unwrap_or(MISC_CARD_YEAR)
+}
+
+/// The label of a period without a year: a named card in Misc has its name, the rest
+/// is "Misc".
+pub fn misc_label(
+    conn: &Connection,
+    artist_id: i64,
+    platform: Option<&str>,
+    month: Option<i64>,
+) -> rusqlite::Result<String> {
+    Ok(match month.filter(|m| *m >= FIRST_NAMED_MONTH) {
+        Some(m) => custom_name(conn, artist_id, platform, MISC_CARD_YEAR, m)?.unwrap_or_else(|| "Misc".into()),
+        None => "Misc".into(),
+    })
+}
+
 fn custom_scope(platform: Option<&str>) -> &str {
     platform.unwrap_or("Unsorted")
 }
@@ -1199,7 +1222,7 @@ pub fn custom_month(
              SELECT month FROM custom_names WHERE artist_id = ?1 AND platform = ?2 AND year = ?3
              UNION ALL
              SELECT month FROM periods
-              WHERE artist_id = ?1 AND COALESCE(platform, 'Unsorted') = ?2 AND year = ?3
+              WHERE artist_id = ?1 AND COALESCE(platform, 'Unsorted') = ?2 AND COALESCE(year, 0) = ?3
          )",
         params![artist_id, custom_scope(platform), year, FIRST_NAMED_MONTH],
         |r| r.get(0),
@@ -1278,6 +1301,10 @@ pub fn period_custom_label(conn: &Connection, period_id: i64) -> rusqlite::Resul
     match row {
         Some((artist_id, platform, Some(year), month)) => {
             custom_label(conn, artist_id, platform.as_deref(), year, month)
+        }
+        // a named card in Misc
+        Some((artist_id, platform, None, Some(m))) if m >= FIRST_NAMED_MONTH => {
+            custom_name(conn, artist_id, platform.as_deref(), MISC_CARD_YEAR, m)
         }
         _ => Ok(None),
     }
@@ -1420,7 +1447,7 @@ pub fn rename_custom(
     insert_custom_name(conn, artist_id, platform, year, month.unwrap_or(0), name)?;
     let mut stmt = conn.prepare(
         "SELECT id, month FROM periods
-          WHERE artist_id = ?1 AND COALESCE(platform, 'Unsorted') = ?2 AND year = ?3
+          WHERE artist_id = ?1 AND COALESCE(platform, 'Unsorted') = ?2 AND COALESCE(year, 0) = ?3
             AND (?4 IS NULL OR month = ?4)",
     )?;
     let periods = stmt
@@ -3177,11 +3204,11 @@ fn prune(conn: &Connection) -> rusqlite::Result<()> {
            AND skipped = 0
            AND artist_id NOT IN (SELECT id FROM artists WHERE manual = 1)
            AND NOT (
-               month >= 13 AND year >= 1000
+               month >= 13 AND (year >= 1000 OR year IS NULL)
                AND EXISTS (SELECT 1 FROM custom_names c
                             WHERE c.artist_id = periods.artist_id
                               AND c.platform = COALESCE(periods.platform, 'Unsorted')
-                              AND c.year = periods.year AND c.month = periods.month)
+                              AND c.year = COALESCE(periods.year, 0) AND c.month = periods.month)
                AND (SELECT COALESCE(
                         pnd.release_style,
                         CASE WHEN pnd.no_dates = 1 THEN 'none' END,

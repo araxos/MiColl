@@ -220,7 +220,14 @@ export function StartPage({ onLock }: { onLock: () => void }) {
   // casual (non-premium) themes: the round icon buttons without the grey ring
   // pyre: no box, a white neon icon over a line of light (index.css .ruby-bare)
   const bareIcon =
-    accent === "corruptruby" ? "ruby-bare" : isPremium(accent) ? undefined : "border-transparent";
+    accent === "corruptruby"
+      ? "ruby-bare"
+      : // cyberpunk: no frame, a HUD blue icon (index.css .cp-blue)
+        cyber
+        ? "cp-blue"
+        : isPremium(accent)
+          ? undefined
+          : "border-transparent";
   // casual themes: Create Card gets the gradient pill (index.css .create-card-casual)
   const casualLead = isPremium(accent) ? undefined : "create-card-casual";
   // casual themes: a thin divider between the icon buttons, in the theme's colour.
@@ -757,17 +764,11 @@ export function StartPage({ onLock }: { onLock: () => void }) {
             sakura && "sak-dash-bar px-4 py-2.5",
             // corruptruby: black glass with a neon rim (index.css .ruby-bar)
             accent === "corruptruby" && "ruby-bar px-4 py-2.5",
+            // cyberpunk: no box, one line under the row that runs red into blue (index.css
+            // .cp-dash-bar)
+            cyber && "cp-dash-bar mb-4 pb-4 pt-0.5",
           )}
         >
-          {/* cyberpunk: a red glow band from under the top bar to under the title, a lit
-              line on top (index.css .cp-dash-glow). Behind the bar's content (-z-10
-              inside the bar's z-20), reaching out over the page padding. */}
-          {cyber && (
-            <div
-              aria-hidden
-              className="cp-dash-glow pointer-events-none absolute -inset-x-6 -bottom-5 -top-5 -z-10 2xl:-inset-x-10"
-            />
-          )}
           <div className="relative" ref={typeRef}>
             <button
               onClick={() => setTypeOpen((o) => !o)}
@@ -776,7 +777,13 @@ export function StartPage({ onLock }: { onLock: () => void }) {
               className={cn("group flex items-center gap-2 rounded-lg outline-none", !irid && "-translate-y-0.5")}
               title={t("Filter by creator type")}
             >
-              <h1 className="ruby-page-title text-3xl font-bold leading-none tracking-tight text-zinc-50">
+              <h1
+                className={cn(
+                  "ruby-page-title text-3xl font-bold leading-none tracking-tight text-zinc-50",
+                  // cyberpunk: the cut font, torn red/blue (index.css .cp-dash-title)
+                  cyber && "cp-dash-title",
+                )}
+              >
                 {graveyard ? t("Graveyard") : t("Creators")}{" "}
                 <span className="text-xl font-medium text-white">({typeCount})</span>
               </h1>
@@ -861,6 +868,8 @@ export function StartPage({ onLock }: { onLock: () => void }) {
                   irid ? "border-white/15 bg-white/10" : "border-brand-500/30 bg-brand-500/10",
                   // pyre: lit letters without a box, stars between (index.css)
                   accent === "corruptruby" && "ruby-sortbar",
+                  // cyberpunk: no frame, HUD blue icons, slanted dividers (index.css .cp-sortbar)
+                  cyber && "cp-sortbar",
                 )}
               >
                 {/* field */}
@@ -1036,11 +1045,12 @@ export function StartPage({ onLock }: { onLock: () => void }) {
             <ImportFolderButton className={cn(iriOutline, bareIcon)} />
             <Button
               // sakura glass on outline (primary's !important would paint over it), pyre
-              // is lit letters without a box (index.css .ruby-create), so on ghost
-              variant={sakura ? "outline" : accent === "corruptruby" ? "ghost" : "primary"}
+              // is lit letters without a box (index.css .ruby-create), cyberpunk yellow
+              // letters in brackets (.cp-create), both on ghost
+              variant={sakura ? "outline" : accent === "corruptruby" || cyber ? "ghost" : "primary"}
               onClick={() => setAddOpen(true)}
               disabled={!backed}
-              // cyberpunk: 3D split + glitch on hover (index.css .cp-create), the label
+              // cyberpunk: on hover it glitches (index.css .cp-create) and the label
               // "decrypts" itself
               onMouseEnter={cyber ? () => setCreateHover(true) : undefined}
               onMouseLeave={cyber ? () => setCreateHover(false) : undefined}
@@ -1052,6 +1062,9 @@ export function StartPage({ onLock }: { onLock: () => void }) {
                 accent === "corruptruby" && "ruby-create",
               )}
             >
+              {/* cyberpunk: the label in brackets (spans, the pseudo-elements carry the
+                  glitch) */}
+              {cyber && <span aria-hidden className="cp-br">[</span>}
               {accent === "corruptruby" ? (
                 // the logo's four-point star instead of the plus
                 <span aria-hidden className="ruby-create-star" />
@@ -1063,6 +1076,7 @@ export function StartPage({ onLock }: { onLock: () => void }) {
               ) : (
                 t("Create Card")
               )}
+              {cyber && <span aria-hidden className="cp-br">]</span>}
             </Button>
           </div>
         </div>

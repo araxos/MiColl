@@ -2628,7 +2628,7 @@ export const dict: Dict = {
   "New card": "新しいカード",
   "New card…": "新しいカード…",
   "A card with its own name in a year, like a month (e.g. Videos)": "年の中に月のように置く、名前付きのカード（例：動画）",
-  "A card with its own name in the year, next to its months. It opens like a month. The folder is created on disk too.": "月の横に置く、年の中の名前付きカードです。月と同じように開きます。フォルダーもディスク上に作成されます。",
+  "A card with its own name in the year (or in Misc without a year), next to its months. It opens like a month. The folder is created on disk too.": "月の横に置く、年の中の名前付きカードです（年なしなら Misc に入ります）。月と同じように開きます。フォルダーもディスク上に作成されます。",
   "Pick a year for the card.": "カードの年を選んでください。",
   "Created card “{name}”": "カード「{name}」を作成しました",
   "Couldn’t create the card": "カードを作成できませんでした",

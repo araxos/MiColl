@@ -1441,9 +1441,10 @@ fn apply_custom(
     Ok(())
 }
 
-/// Monthly style: a folder in a real year that has a card's name ("2026\Videos") is that
-/// card, the folders in it its rewards. Only names made in MiColl count, any other word
-/// folder in a year stays a reward of that year. None = the folder is only the card.
+/// Monthly style: a folder in a real year or in Misc that has a card's name ("2026\Videos",
+/// "Misc\Videos") is that card, the folders in it its rewards. Only names made in MiColl
+/// count, any other word folder stays a reward of that year (or of Misc). None = the
+/// folder is only the card.
 fn named_card(
     conn: &Connection,
     artist_id: i64,
@@ -1451,20 +1452,32 @@ fn named_card(
     levels: &[String],
     mut r: DetectedReward,
 ) -> rusqlite::Result<Option<DetectedReward>> {
-    let (Some(y), Some(word)) = (levels.first().and_then(|l| db::real_year(l)), levels.get(1)) else {
+    // the year: a real one, or Misc (its cards' names are under db::MISC_CARD_YEAR)
+    let year = match levels.first() {
+        Some(l) if is_dir_word(l, MISC_DIR) => None,
+        Some(l) => match db::real_year(l) {
+            Some(y) => Some(y),
+            None => return Ok(Some(r)),
+        },
+        None => return Ok(Some(r)),
+    };
+    let Some(word) = levels.get(1) else {
         return Ok(Some(r));
     };
     if db::real_month(word).is_some() || is_dir_word(word, MISC_DIR) {
         return Ok(Some(r));
     }
-    let Some(m) = db::custom_month_known(conn, artist_id, platform, y, word)? else {
+    // only a card made in MiColl (13+), a real month name isn't one in Misc
+    let Some(m) = db::custom_month_known(conn, artist_id, platform, db::names_year(year), word)?
+        .filter(|m| year.is_some() || *m >= 13)
+    else {
         return Ok(Some(r));
     };
     // the card's folder without own files is no reward, only what's in it
     if levels.len() == 2 && !dir_has_any_content(Path::new(&r.folder)) {
         return Ok(None);
     }
-    r.year = Some(y);
+    r.year = year;
     r.month = Some(m);
     r.number = None;
     r.root = levels.len() == 2;
@@ -1632,7 +1645,7 @@ fn commit_inner(
             (Some(n), _, _) => fmt_number_label(n),
             (None, Some(y), m) => db::custom_label(conn, artist_id, r.platform.as_deref(), y, m)?
                 .unwrap_or_else(|| fmt_label(y, m)),
-            (None, None, _) => "Misc".to_string(),
+            (None, None, m) => db::misc_label(conn, artist_id, r.platform.as_deref(), m)?,
         };
         let needs_review = r.platform.is_none();
         let key = period_key(&r.artist, r.platform.as_deref(), year, month, r.number);
