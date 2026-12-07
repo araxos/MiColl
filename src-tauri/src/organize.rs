@@ -1098,6 +1098,15 @@ mod tests {
         let now = periods_of(&conn);
         assert!(now.contains(&("Extras".to_string(), Some(2026), Some(14), 0)), "{now:?}");
         assert!(!now.iter().any(|p| p.2 == Some(7)), "{now:?}");
+        // an empty month with a note stays too (the note would go with it)
+        let key = indexer::period_key("Nora", Some("Patreon"), Some(2026), Some(8), None);
+        let aug = indexer::upsert_period(&conn, id, Some("Patreon"), Some(2026), Some(8), None, "2026-08", &key, false).unwrap();
+        db::set_period_notes(&conn, aug, Some("  bonus comes later ")).unwrap();
+        db::delete_rewards(&conn, &[]).unwrap();
+        assert!(periods_of(&conn).iter().any(|p| p.2 == Some(8)));
+        db::set_period_notes(&conn, aug, Some("   ")).unwrap();
+        db::delete_rewards(&conn, &[]).unwrap();
+        assert!(!periods_of(&conn).iter().any(|p| p.2 == Some(8)));
 
         // the same names on a custom platform don't stay empty
         db::set_artist_release_style(&conn, "Nora", "custom").unwrap();

@@ -13430,6 +13430,24 @@ fn set_rewards_partial(db: State<Db>, reward_ids: Vec<i64>, partial: bool) -> Re
     Ok(n)
 }
 
+/// A short note on rewards' cards (under the tier), blank removes it. How many changed.
+#[tauri::command]
+fn set_rewards_card_note(db: State<Db>, reward_ids: Vec<i64>, note: Option<String>) -> Result<u32, String> {
+    let conn = db.conn();
+    let n = logged_marks(&conn, "reward", "card_note", &reward_ids, || {
+        db::set_rewards_card_note(&conn, &reward_ids, note.as_deref())
+    })?;
+    db::checkpoint(&conn);
+    Ok(n)
+}
+
+/// A month card's notes (Details), blank clears them.
+#[tauri::command]
+fn set_period_notes(db: State<Db>, period_id: i64, notes: Option<String>) -> Result<(), String> {
+    let conn = db.conn();
+    logged_marks(&conn, "period", "notes", &[period_id], || db::set_period_notes(&conn, period_id, notes.as_deref()))
+}
+
 /// A reward's notes (Details), blank clears them.
 #[tauri::command]
 fn set_reward_notes(db: State<Db>, reward_id: i64, notes: Option<String>) -> Result<(), String> {
@@ -14568,6 +14586,8 @@ pub fn run() {
             set_rewards_access,
             set_period_access,
             set_reward_notes,
+            set_period_notes,
+            set_rewards_card_note,
             set_artist_tiers,
             remove_artist_tier,
             inbox_scan,

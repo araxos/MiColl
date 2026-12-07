@@ -46,6 +46,7 @@ interface BReward {
   access?: string | null;
   accessInherited?: boolean;
   notes: string | null;
+  cardNote?: string | null;
   imageCount: number;
   sdMarked: boolean;
   sdVolume: string | null;
@@ -87,6 +88,7 @@ interface BPeriod {
   openAsCards: boolean;
   tier?: string | null;
   access?: string | null;
+  notes?: string | null;
   collabOnly: boolean;
   rewards: BReward[];
 }
@@ -270,6 +272,7 @@ function mapReward(r: BReward): Reward {
     access: r.access ?? null,
     accessInherited: !!r.accessInherited,
     notes: r.notes ?? null,
+    cardNote: r.cardNote ?? null,
     sdMarked: !!r.sdMarked,
     sdVolume: r.sdVolume ?? null,
     sdBackupMarked: !!r.sdBackupMarked,
@@ -333,6 +336,7 @@ function mapPeriodToMonth(p: BPeriod): Month {
     platform: p.platform,
     tier: p.tier ?? null,
     access: p.access ?? null,
+    notes: p.notes ?? null,
     needsReview: p.needsReview,
   };
 }
@@ -2081,6 +2085,18 @@ export async function setPeriodAccess(periodId: string, access: string | null): 
 }
 
 /** Set a reward's notes, null or blank clears them. */
+/** The longest card note (db::CARD_NOTE_MAX). */
+export const CARD_NOTE_MAX = 20;
+
+/** A short note on rewards' cards, null or "" removes it. Returns how many changed. */
+export async function setRewardsCardNote(rewardIds: string[], note: string | null): Promise<number> {
+  return invoke<number>("set_rewards_card_note", { rewardIds: rewardIds.map(Number), note });
+}
+
+export async function setPeriodNotes(periodId: string, notes: string | null): Promise<void> {
+  await invoke("set_period_notes", { periodId: Number(periodId), notes });
+}
+
 export async function setRewardNotes(rewardId: string, notes: string | null): Promise<void> {
   await invoke("set_reward_notes", { rewardId: Number(rewardId), notes });
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence } from "framer-motion";
-import { CheckSquare, Pencil, Trash2, X, FolderOpen, RotateCcw, RefreshCw, CopyCheck, MousePointerSquareDashed, Share2, FolderInput, FolderPlus, MonitorPlay, FileQuestion, HardDrive, DatabaseBackup, Users, Unlink, ExternalLink, Info, Layers, StickyNote, Tag, Sparkles, Puzzle, ImagePlus } from "lucide-react";
+import { CheckSquare, Pencil, Trash2, X, FolderOpen, RotateCcw, RefreshCw, CopyCheck, MousePointerSquareDashed, Share2, FolderInput, FolderPlus, MonitorPlay, FileQuestion, HardDrive, DatabaseBackup, Users, Unlink, ExternalLink, Info, Layers, StickyNote, Tag, Sparkles, Puzzle, ImagePlus, MessageSquareText } from "lucide-react";
 import { openDuplicates } from "@/lib/duplicates";
 import { openWatermark } from "@/lib/watermark";
 import { Stamp, ImageMinus, Wrench } from "lucide-react";
@@ -23,7 +23,7 @@ import { BulkVersionsDialog } from "@/components/BulkVersionsDialog";
 import { useData } from "@/store";
 import { useActions } from "@/actions";
 import { useSlideshowMenu } from "@/components/AddToSlideshow";
-import { KEEP_FOLDERS_KEY, folderPathOf, setRewardCover, exportFiles, createReward, createMissingReward, importWishCover, ensurePeriod, ensureCustomPeriod, moveRewards, mergeRewards, setWallpaperSlideshow, getSetting, setSetting, sdAvailable, sdMark, sdBackupDrop, setRewardCollabs, setRewardsExtra, setRewardsPartial, setRewardsTier, setRewardsAccess, setRewardNotes, rewardVersionCount, deleteRewardVersions, bulkVersionsPlan, bulkVersionsAdd, type BulkVersionPlan, type MoveProgress, type SdMode } from "@/api/library";
+import { KEEP_FOLDERS_KEY, folderPathOf, setRewardCover, exportFiles, createReward, createMissingReward, importWishCover, ensurePeriod, ensureCustomPeriod, moveRewards, mergeRewards, setWallpaperSlideshow, getSetting, setSetting, sdAvailable, sdMark, sdBackupDrop, setRewardCollabs, setRewardsExtra, setRewardsPartial, setRewardsTier, setRewardsAccess, setRewardNotes, setRewardsCardNote, CARD_NOTE_MAX, rewardVersionCount, deleteRewardVersions, bulkVersionsPlan, bulkVersionsAdd, type BulkVersionPlan, type MoveProgress, type SdMode } from "@/api/library";
 import { isTauri } from "@/lib/tauri";
 import { useCardSize } from "@/lib/useCardSize";
 import { useDragOut } from "@/lib/dragOut";
@@ -790,6 +790,23 @@ export function RewardGrid({
     }
   };
 
+  // Mark › Card note: a short note on the card under the tier (for the whole selection)
+  const [cardNotePick, setCardNotePick] = useState<{ ids: string[]; current: string } | null>(null);
+  const openCardNote = (ids: string[]) => {
+    if (!ids.length) return;
+    const notes = new Set(ids.map((id) => items.find((it) => it.reward.id === id)?.reward.cardNote ?? ""));
+    setCardNotePick({ ids, current: notes.size === 1 ? [...notes][0] : "" });
+  };
+  const saveCardNote = async (ids: string[], note: string | null) => {
+    setCardNotePick(null);
+    try {
+      await setRewardsCardNote(ids, note);
+      await refresh();
+    } catch (e) {
+      showToast({ tone: "error", title: t("Couldn\u2019t change that"), detail: `${e}` });
+    }
+  };
+
   // the tier dialog (right-click "Tier…" or the selection bar)
   const [tierPick, setTierPick] = useState<{ ids: string[]; current: string | null } | null>(null);
   const [tierBusy, setTierBusy] = useState(false);
@@ -1009,6 +1026,22 @@ export function RewardGrid({
                     setDetails(r);
                   },
                 },
+                // a short note right on the card, under the tier
+                {
+                  label: r.cardNote ? t("Edit card note…") : t("Add card note…"),
+                  icon: <MessageSquareText className="h-4 w-4" />,
+                  hint: r.cardNote ?? undefined,
+                  onClick: () => openCardNote(groupIds(r)),
+                },
+                ...(r.cardNote
+                  ? [
+                      {
+                        label: t("Remove card note"),
+                        icon: <X className="h-4 w-4" />,
+                        onClick: () => void saveCardNote(groupIds(r), null),
+                      },
+                    ]
+                  : []),
               ],
             },
           ]
@@ -1663,6 +1696,24 @@ export function RewardGrid({
             name={megaReward.name}
             creator={megaReward.creator}
             onClose={() => setMegaReward(null)}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {cardNotePick && (
+          <NewFolderDialog
+            title={t("Card note")}
+            initial={cardNotePick.current}
+            maxLength={CARD_NOTE_MAX}
+            confirmLabel={t("Save")}
+            hint={
+              cardNotePick.ids.length > 1
+                ? tf("A short note shown on the card under the tier, for {n} rewards.", { n: cardNotePick.ids.length })
+                : t("A short note shown on the card under the tier.")
+            }
+            onCreate={(note) => void saveCardNote(cardNotePick.ids, note)}
+            onClose={() => setCardNotePick(null)}
           />
         )}
       </AnimatePresence>

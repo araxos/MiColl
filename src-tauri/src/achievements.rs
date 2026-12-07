@@ -105,7 +105,7 @@ pub enum Source {
     Creators,
     /// pictures with a heart
     Hearts,
-    /// own notes, not in the trash
+    /// own notes (not in the trash) and the notes written on rewards and month cards
     Notes,
     /// rewards with a cover the user set
     Covers,
@@ -507,7 +507,11 @@ impl<'c> Library<'c> {
             )),
             Source::Creators => self.count("SELECT COUNT(*) FROM artists"),
             Source::Hearts => self.count("SELECT COUNT(*) FROM favorites"),
-            Source::Notes => self.count("SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL"),
+            Source::Notes => self.count(
+                "SELECT (SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL)
+                      + (SELECT COUNT(*) FROM rewards WHERE TRIM(COALESCE(notes, '')) <> '')
+                      + (SELECT COUNT(*) FROM periods WHERE TRIM(COALESCE(notes, '')) <> '')",
+            ),
             Source::Covers => self.count("SELECT COUNT(*) FROM rewards WHERE cover_custom = 1"),
             Source::Templates => self.count("SELECT COUNT(*) FROM applied_templates"),
             Source::Wishes => self.count("SELECT COUNT(*) FROM achievement_wishes"),
@@ -751,10 +755,13 @@ mod tests {
         c.execute("INSERT INTO notes(locked, data) VALUES(1, x'00')", []).unwrap();
         c.execute("INSERT INTO notes(locked, data, deleted_at) VALUES(0, x'00', 5)", []).unwrap();
         c.execute("UPDATE rewards SET cover_custom = 1", []).unwrap();
+        // a note on a reward counts like an own one, an empty one doesn't
+        c.execute("UPDATE rewards SET notes = 'got it in the sale'", []).unwrap();
+        c.execute("UPDATE periods SET notes = 'bonus set comes later'", []).unwrap();
         c.execute("INSERT INTO applied_templates(artist_id, name, coverage) VALUES(1, 'mine', '[]')", []).unwrap();
         let o = overview(&c).unwrap();
         let v = |id: &str| o.coins.iter().find(|x| x.id == id).unwrap().value;
-        assert_eq!((v("love"), v("quill"), v("cover"), v("templates")), (10, 2, 1, 1));
+        assert_eq!((v("love"), v("quill"), v("cover"), v("templates")), (10, 4, 1, 1));
         let t = |id: &str| o.coins.iter().find(|x| x.id == id).unwrap().tier;
         assert_eq!((t("love"), t("quill"), t("cover"), t("templates")), (1, 1, 0, 1));
     }

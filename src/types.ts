@@ -97,6 +97,8 @@ export interface Reward {
   accessInherited?: boolean;
   /** The user's notes ("Tier 3, bonus PSD still missing"), set in Details. */
   notes?: string | null;
+  /** A short note on the card under the tier ("Bonus PSD"), Mark › Card note. */
+  cardNote?: string | null;
   /** Added but never opened -> shows the "new" badge. Cleared when the viewer opens it. */
   fresh?: boolean;
   /** The user put this on the wishlist (template "missing" rewards don't count). */
@@ -185,6 +187,8 @@ export interface Month {
   tier?: string | null;
   /** The month's free / paid / leaked mark, for its rewards without their own. */
   access?: string | null;
+  /** Private notes on the month card. */
+  notes?: string | null;
   /** Platform couldn't be detected, the user needs to confirm it. */
   needsReview?: boolean;
 }

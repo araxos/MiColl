@@ -101,6 +101,8 @@ pub struct Reward {
     pub access_inherited: bool,
     /// The user's notes ("Tier 3, bonus PSD still missing"). A rescan keeps them.
     pub notes: Option<String>,
+    /// A short note shown on the card under the tier ("Bonus PSD"), CARD_NOTE_MAX long.
+    pub card_note: Option<String>,
     /// Number of media files (from a column, so the dashboard doesn't need image rows).
     pub image_count: i64,
     /// MiSD: queued for the next move.
@@ -182,6 +184,8 @@ pub struct Period {
     pub tier: Option<String>,
     /// The month's free / paid / leaked mark, for its rewards without their own.
     pub access: Option<String>,
+    /// Private notes on the month card (like a reward's).
+    pub notes: Option<String>,
     /// A fake period that only holds borrowed collab rewards (negative id, no DB row).
     /// Never pass it to a command that takes a period_id.
     pub collab_only: bool,
@@ -770,6 +774,7 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     let _ = conn.execute("ALTER TABLE periods ADD COLUMN open_as_cards INTEGER NOT NULL DEFAULT 0", []);
     let _ = conn.execute("ALTER TABLE periods ADD COLUMN tier TEXT", []);
     let _ = conn.execute("ALTER TABLE periods ADD COLUMN access TEXT", []);
+    let _ = conn.execute("ALTER TABLE periods ADD COLUMN notes TEXT", []);
     let _ = conn.execute("ALTER TABLE rewards ADD COLUMN access TEXT", []);
     let _ = conn.execute("ALTER TABLE artists ADD COLUMN updated_at TEXT", []);
     // the file's size on disk (as stored: an encrypted one with its overhead), so the
@@ -780,6 +785,7 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     let _ = conn.execute("ALTER TABLE rewards ADD COLUMN is_partial INTEGER NOT NULL DEFAULT 0", []);
     let _ = conn.execute("ALTER TABLE rewards ADD COLUMN tier TEXT", []);
     let _ = conn.execute("ALTER TABLE rewards ADD COLUMN notes TEXT", []);
+    let _ = conn.execute("ALTER TABLE rewards ADD COLUMN card_note TEXT", []);
     // tier lists from before tiers had a platform: give each one its platform
     place_legacy_tiers(conn)?;
     let _ = conn.execute(
@@ -2404,6 +2410,30 @@ pub fn set_rewards_tier(conn: &Connection, ids: &[i64], tier: Option<&str>) -> r
     Ok(n)
 }
 
+/// The longest card note (it has to fit on the card under the tier).
+pub const CARD_NOTE_MAX: usize = 20;
+
+/// Put a short note on rewards' cards. Blank removes it; longer than CARD_NOTE_MAX is cut.
+/// Returns how many changed.
+pub fn set_rewards_card_note(conn: &Connection, ids: &[i64], note: Option<&str>) -> rusqlite::Result<u32> {
+    let note: Option<String> = note
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(|n| n.chars().take(CARD_NOTE_MAX).collect::<String>().trim_end().to_string());
+    let mut n = 0u32;
+    for id in ids {
+        n += conn.execute("UPDATE rewards SET card_note = ?2 WHERE id = ?1", params![id, note])? as u32;
+    }
+    Ok(n)
+}
+
+/// Set a month card's notes. Blank clears them.
+pub fn set_period_notes(conn: &Connection, id: i64, notes: Option<&str>) -> rusqlite::Result<()> {
+    let notes = notes.map(str::trim).filter(|n| !n.is_empty());
+    conn.execute("UPDATE periods SET notes = ?2 WHERE id = ?1", params![id, notes])?;
+    Ok(())
+}
+
 /// Set a reward's notes. Blank clears them.
 pub fn set_reward_notes(conn: &Connection, id: i64, notes: Option<&str>) -> rusqlite::Result<()> {
     let notes = notes.map(str::trim).filter(|n| !n.is_empty());
@@ -3338,6 +3368,8 @@ fn prune(conn: &Connection) -> rusqlite::Result<()> {
         "DELETE FROM periods
          WHERE id NOT IN (SELECT DISTINCT period_id FROM rewards)
            AND skipped = 0
+           -- a month with a note stays (the note would go with it)
+           AND TRIM(COALESCE(notes, '')) = ''
            AND artist_id NOT IN (SELECT id FROM artists WHERE manual = 1)
            AND NOT (
                month >= 13 AND (year >= 1000 OR year IS NULL)
@@ -3564,7 +3596,8 @@ pub fn get_library(conn: &Connection) -> rusqlite::Result<Vec<Artist>> {
                     oa.id, oa.name, r.cover_custom, r.sd_backup, r.sd_backup_at, r.fresh, r.wished,
                     r.is_extra, r.is_partial, coalesce(nullif(trim(r.tier), ''), p.tier), r.notes,
                     nullif(trim(r.tier), '') IS NULL AND p.tier IS NOT NULL,
-                    coalesce(r.access, p.access), r.access IS NULL AND p.access IS NOT NULL
+                    coalesce(r.access, p.access), r.access IS NULL AND p.access IS NOT NULL,
+                    r.card_note
              FROM reward_collabs c
              JOIN rewards r  ON r.id = c.reward_id
              JOIN periods p  ON p.id = r.period_id
@@ -3596,6 +3629,7 @@ pub fn get_library(conn: &Connection) -> rusqlite::Result<Vec<Artist>> {
                         access: r.get(31)?,
                         access_inherited: r.get::<_, i64>(32)? != 0,
                         notes: r.get(29)?,
+                        card_note: r.get(33)?,
                         image_count: r.get(8)?,
                         sd_marked: r.get::<_, i64>(9)? == 1,
                         sd_volume: r.get(10)?,
@@ -3717,7 +3751,8 @@ pub fn get_library(conn: &Connection) -> rusqlite::Result<Vec<Artist>> {
                             AND o.year = p.year AND o.month = 0),
                         (SELECT o.position FROM custom_order o
                           WHERE o.artist_id = p.artist_id AND o.platform = COALESCE(p.platform, 'Unsorted')
-                            AND o.year = p.year AND o.month = p.month)
+                            AND o.year = p.year AND o.month = p.month),
+                        notes
                  FROM periods p WHERE artist_id = ?1
                  ORDER BY year DESC, month DESC, number DESC, label DESC",
             )?;
@@ -3742,6 +3777,7 @@ pub fn get_library(conn: &Connection) -> rusqlite::Result<Vec<Artist>> {
                     open_as_cards: r.get::<_, i64>(12)? != 0,
                     tier: r.get(14)?,
                     access: r.get(15)?,
+                    notes: r.get(19)?,
                     collab_only: false,
                     rewards: Vec::new(),
                 })
@@ -3759,7 +3795,7 @@ pub fn get_library(conn: &Connection) -> rusqlite::Result<Vec<Artist>> {
                 let mut stmt = conn.prepare_cached(
                     "SELECT id, title, category, folder_path, cover_image, status, is_root, image_count,
                             sd_marked, sd_volume, cover_custom, sd_backup, sd_backup_at, fresh, wished,
-                            is_extra, is_partial, tier, notes, access
+                            is_extra, is_partial, tier, notes, access, card_note
                      FROM rewards WHERE period_id = ?1
                      ORDER BY category IS NULL DESC, title COLLATE NOCASE",
                 )?;
@@ -3780,6 +3816,7 @@ pub fn get_library(conn: &Connection) -> rusqlite::Result<Vec<Artist>> {
                         access: r.get(19)?,
                         access_inherited: false,
                         notes: r.get(18)?,
+                        card_note: r.get(20)?,
                         image_count: r.get(7)?,
                         sd_marked: r.get::<_, i64>(8)? == 1,
                         sd_volume: r.get(9)?,
@@ -3867,6 +3904,7 @@ pub fn get_library(conn: &Connection) -> rusqlite::Result<Vec<Artist>> {
                         open_as_cards: true,
                         tier: None,
                         access: None,
+                        notes: None,
                         collab_only: true,
                         rewards: vec![reward],
                     }),
@@ -4216,6 +4254,42 @@ pub fn delete_versions_for_orig_paths(conn: &Connection, orig_paths: &[String]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A card note is trimmed, cut to CARD_NOTE_MAX and blank removes it; a rescan's
+    /// reload shows it.
+    #[test]
+    fn card_notes_are_short_and_kept() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.execute("INSERT INTO artists(name) VALUES('A')", []).unwrap();
+        let aid = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO periods(artist_id, platform, year, month, span, label, folder_path) VALUES(?1, 'P', 2026, 3, 1, 'm', 'k')",
+            params![aid],
+        )
+        .unwrap();
+        let pid = conn.last_insert_rowid();
+        for t in ["One", "Two"] {
+            conn.execute(
+                "INSERT INTO rewards(period_id, title, folder_path, image_count) VALUES(?1, ?2, ?3, 0)",
+                params![pid, t, format!("C:/x/{t}")],
+            )
+            .unwrap();
+        }
+        let note = |t: &str| -> Option<String> {
+            conn.query_row("SELECT card_note FROM rewards WHERE title = ?1", [t], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(set_rewards_card_note(&conn, &[1, 2], Some("  Bonus PSD ")).unwrap(), 2);
+        assert_eq!(note("One").as_deref(), Some("Bonus PSD"));
+        assert_eq!(note("Two").as_deref(), Some("Bonus PSD"));
+        set_rewards_card_note(&conn, &[1], Some("a very long note that never fits")).unwrap();
+        assert_eq!(note("One").map(|n| n.chars().count()), Some(CARD_NOTE_MAX));
+        set_rewards_card_note(&conn, &[2], Some("   ")).unwrap();
+        assert_eq!(note("Two"), None);
+        let lib = get_library(&conn).unwrap();
+        let r = &lib[0].periods[0].rewards;
+        assert!(r.iter().any(|x| x.card_note.as_deref() == Some("a very long note tha")));
+    }
 
     /// Replaced picked covers are remembered, the newest 3, without the one in use.
     #[test]

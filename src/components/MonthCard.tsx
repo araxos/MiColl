@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Check, FolderOpen, Trash2, RotateCcw, Coffee, BadgeCheck, CopyCheck, RefreshCw, HardDrive, DatabaseBackup, Sparkle, CalendarRange, Pencil, Layers, Info, Share2 } from "lucide-react";
+import { Check, FolderOpen, Trash2, RotateCcw, Coffee, BadgeCheck, CopyCheck, RefreshCw, HardDrive, DatabaseBackup, Sparkle, CalendarRange, Pencil, Layers, Info, Share2, StickyNote } from "lucide-react";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import { MonthDetails } from "@/components/MonthDetails";
 import { ShareSheet } from "@/components/ShareSheet";
@@ -32,6 +32,7 @@ import {
   setPeriodSpan,
   setPeriodTier,
   setPeriodAccess,
+  setPeriodNotes,
   revealPeriod,
   folderPathOf,
   sdMark,
@@ -234,12 +235,19 @@ function MonthCardBase({
                       }),
               }
             : null;
-  const sdChip = sdMarker && (
-    <SdBadge
-      state={sdMarker.state}
-      className="absolute bottom-2 left-2 z-10"
-      title={sdMarker.title}
-    />
+  // bottom left on every card: the MiSD mark and the note (hover shows the note)
+  const sdChip = (sdMarker || month.notes) && (
+    <div className="absolute bottom-2 left-2 z-10 flex items-center gap-1">
+      {sdMarker && <SdBadge state={sdMarker.state} title={sdMarker.title} />}
+      {month.notes && (
+        <span
+          title={month.notes}
+          className="month-note inline-flex items-center rounded-md bg-black/65 px-1 py-0.5 text-amber-200 backdrop-blur"
+        >
+          <StickyNote className="h-3 w-3" />
+        </span>
+      )}
+    </div>
   );
 
   // cyberpunk: template months are a glowing "data chip", the glow grows with completion
@@ -528,6 +536,16 @@ function MonthCardBase({
         quick: 0,
         onClick: () => onDialog("details"),
       },
+      // a note on the month, written in its Details
+      ...(backed && !month.collabOnly
+        ? [
+            {
+              label: month.notes ? t("Edit note…") : t("Add note…"),
+              icon: <StickyNote className="h-4 w-4" />,
+              onClick: () => onDialog("notes"),
+            },
+          ]
+        : []),
       {
         label: t("Show in Explorer"),
         icon: <FolderOpen className="h-4 w-4" />,
@@ -1337,7 +1355,8 @@ function MonthCardBase({
 }
 
 // memo: only the changed month re-renders (the store keeps the others the same object)
-type MonthDialog = "tier" | "details" | "share";
+/** notes = Details with the cursor in the notes ("Add note…"). */
+type MonthDialog = "tier" | "details" | "notes" | "share";
 
 /** Share a month: all its own files, like a reward's Share (phone, MEGA, a copy…). */
 function MonthShare({ month, artistId, onClose }: { month: Month; artistId?: string; onClose: () => void }) {
@@ -1390,11 +1409,26 @@ function MonthCardWithDialogs(props: Omit<Parameters<typeof MonthCardBase>[0], "
   const { artistId } = useParams<{ artistId: string }>();
   const open = useCallback((kind: MonthDialog) => setDialog(kind), []);
   const close = () => setDialog(null);
+  const { backed } = useData();
+  const { refresh } = useLibraryActions();
+  const { showToast } = useActions();
+  const t = useT();
+  const saveNotes = (notes: string | null) =>
+    void setPeriodNotes(props.month.id, notes)
+      .then(() => refresh())
+      .catch((e) => showToast({ tone: "error", title: t("Couldn’t save the note"), detail: `${e}` }));
   return (
     <>
       <MonthCardBase {...props} onDialog={open} />
       {dialog === "tier" && <MonthTierDialog month={props.month} artistId={artistId} onClose={close} />}
-      {dialog === "details" && <MonthDetails month={props.month} onClose={close} />}
+      {(dialog === "details" || dialog === "notes") && (
+        <MonthDetails
+          month={props.month}
+          onSaveNotes={backed && !props.month.collabOnly ? saveNotes : undefined}
+          focusNotes={dialog === "notes"}
+          onClose={close}
+        />
+      )}
       {dialog === "share" && <MonthShare month={props.month} artistId={artistId} onClose={close} />}
     </>
   );

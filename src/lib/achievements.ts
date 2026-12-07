@@ -50,7 +50,7 @@ export const COIN_TEXT: Record<string, { title: string; what: string }> = {
   treasure: { title: "Treasure", what: "Pictures and videos in your library" },
   talent: { title: "Talent", what: "Creators in your library" },
   love: { title: "Love", what: "Pictures with a heart" },
-  quill: { title: "Quill", what: "Notes you wrote" },
+  quill: { title: "Quill", what: "Notes you wrote, also on rewards" },
   loyalty: { title: "Loyalty", what: "Days you opened MiColl" },
   cover: { title: "Cover", what: "Rewards with a cover you picked" },
   templates: { title: "Templates", what: "Templates applied to creators" },
