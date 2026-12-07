@@ -1509,10 +1509,29 @@ fn add_named_card(
         return Err("Named cards are for monthly platforms.".into());
     }
     // a name without its card (left from before) is simply used again
-    if let Some(m) = db::custom_month_known(&conn, artist_id, plat, names_year, &word).map_err(map_err)? {
+    let left_over = db::custom_month_known(&conn, artist_id, plat, names_year, &word).map_err(map_err)?;
+    if let Some(m) = left_over {
         let key = indexer::period_key(&artist, plat, year, Some(m), None);
         if db::period_id_by_key(&conn, &key).map_err(map_err)?.is_some() {
             return Err(format!("“{word}” already exists."));
+        }
+    }
+    // a reward of that name right in the year would end up inside the card
+    check_card_free(&conn, artist_id, plat, year, &word)?;
+    // and so would a folder there MiColl doesn't know (a card's own left-over folder is
+    // simply used again)
+    if left_over.is_none() {
+        if let Some(dir) = artist_dir_on_disk(&conn, artist_id, &artist) {
+            let place = dir
+                .join(organize::sanitize(plat.unwrap_or("Unsorted")))
+                .join(year.map(|y| y.to_string()).unwrap_or_else(|| "Misc".into()))
+                .join(organize::sanitize(&word));
+            let in_use = std::fs::read_dir(&place).map(|mut d| d.next().is_some()).unwrap_or(false);
+            if in_use {
+                return Err(format!(
+                    "There is already a folder “{word}” with files in it here. Rename it first or pick another name."
+                ));
+            }
         }
     }
     let m = db::custom_month(&conn, artist_id, plat, names_year, &word).map_err(map_err)?;
@@ -1596,6 +1615,10 @@ fn add_custom_break(
         return Err("A break needs a year name and a month name.".into());
     };
     let y = db::custom_year(&conn, artist_id, plat, &year).map_err(map_err)?;
+    // a new month: no reward right in the year may have that folder already
+    if db::custom_month_known(&conn, artist_id, plat, y, &month).map_err(map_err)?.is_none() {
+        check_card_free(&conn, artist_id, plat, Some(y), &month)?;
+    }
     let m = db::custom_month(&conn, artist_id, plat, y, &month).map_err(map_err)?;
     add_break(&app, &conn, artist_id, plat, Some(y), Some(m))
 }
@@ -1919,6 +1942,41 @@ fn unique_dest(dir: &std::path::Path, name: &std::ffi::OsStr) -> std::path::Path
 }
 
 /// A free folder path in dir for name (adds " (2)" etc).
+/// A reward named like a card or month of the year it goes into: its folder would be
+/// that card's (a rescan mixes them), so it's refused.
+fn name_taken_by_card(name: &str, what: &str) -> String {
+    if db::real_month(what).is_some() {
+        format!("“{name}” is the folder of the month {what} in this year. Pick another name.")
+    } else {
+        format!("“{name}” is the name of the card “{what}” here, they would share one folder. Pick another name.")
+    }
+}
+
+/// Refuse a name that a reward right in a year (or Misc) can't have (see db::reserved_folder).
+fn check_reward_name(conn: &rusqlite::Connection, period_id: i64, name: &str) -> Result<(), String> {
+    match db::reserved_in_period(conn, period_id, name).map_err(map_err)? {
+        Some(what) => Err(name_taken_by_card(name, &what)),
+        None => Ok(()),
+    }
+}
+
+/// A card or month about to be made or renamed: no reward right in that year may have its
+/// folder there already (the rescan would pull it into the card).
+fn check_card_free(
+    conn: &rusqlite::Connection,
+    artist_id: i64,
+    platform: Option<&str>,
+    year: Option<i64>,
+    name: &str,
+) -> Result<(), String> {
+    match db::year_reward_named(conn, artist_id, platform, year, name).map_err(map_err)? {
+        Some(title) => Err(format!(
+            "There is already a reward “{title}” with that folder name here. Rename it first or pick another name."
+        )),
+        None => Ok(()),
+    }
+}
+
 fn unique_dir(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     let first = dir.join(name);
     if !first.exists() {
@@ -2945,6 +3003,7 @@ fn create_reward(app: AppHandle, db: State<Db>, period_id: i64, name: String) ->
         return Err("Please enter a folder name.".to_string());
     }
     let conn = db.conn();
+    check_reward_name(&conn, period_id, &name)?;
     let dir = period_month_dir(&conn, period_id).ok_or_else(|| {
         "Couldn't locate this month's folder — set a managed collection in Settings.".to_string()
     })?;
@@ -2966,6 +3025,8 @@ fn create_missing_reward(db: State<Db>, period_id: i64, name: String) -> Result<
         return Err("Please enter a name.".to_string());
     }
     let conn = db.conn();
+    // its files get a folder of that name later
+    check_reward_name(&conn, period_id, &name)?;
     let (artist, platform, year, month, number) = db::period_scope(&conn, period_id)
         .map_err(map_err)?
         .ok_or_else(|| "Period not found".to_string())?;
@@ -3047,12 +3108,15 @@ fn ensure_custom_period(
         .map(|n| db::custom_year(&conn, artist_id, plat, &n))
         .transpose()
         .map_err(map_err)?;
-    let month = match year {
-        Some(y) => indexer::custom_word(month_name.as_deref())
-            .map(|n| db::custom_month(&conn, artist_id, plat, y, &n))
-            .transpose()
-            .map_err(map_err)?,
-        None => None,
+    let month = match (year, indexer::custom_word(month_name.as_deref())) {
+        (Some(y), Some(n)) => {
+            // a new month: no reward right in the year may have that folder already
+            if db::custom_month_known(&conn, artist_id, plat, y, &n).map_err(map_err)?.is_none() {
+                check_card_free(&conn, artist_id, plat, Some(y), &n)?;
+            }
+            Some(db::custom_month(&conn, artist_id, plat, y, &n).map_err(map_err)?)
+        }
+        _ => None,
     };
     ensure_period_in(&conn, artist_id, plat, year, month, None)
 }
@@ -3128,6 +3192,11 @@ fn rename_custom_period(
     .map_err(map_err)?;
     if taken.is_some_and(|n| n != month.unwrap_or(year)) {
         return Err(format!("“{new}” already exists."));
+    }
+    // a card's new name: no reward right in its year (or Misc) may have that folder
+    if month.is_some() && db::folder_key(&new) != db::folder_key(&old) {
+        let in_year = (year != db::MISC_CARD_YEAR).then_some(year);
+        check_card_free(&conn, artist_id, plat, in_year, &new)?;
     }
 
     // the folder first, a failed move leaves the name as it was
@@ -3219,6 +3288,8 @@ fn add_wish(
         }
     };
 
+    // its files get a folder of that name later
+    check_reward_name(&conn, period_id, &title)?;
     let folder_path = format!("{key}\u{1}{}", indexer::norm_title(&title));
     // if the row already existed (a template lists it) it's a wish but not ours to delete
     let existing: Option<i64> = conn
@@ -3283,6 +3354,12 @@ async fn move_rewards(
     };
     let dest_dir = {
         let conn = db.conn();
+        // a reward that would land on a card's or month's folder: nothing moves
+        for id in &reward_ids {
+            if let Some((title, _, _)) = db::reward_scope(&conn, *id).map_err(map_err)? {
+                check_reward_name(&conn, dest_period_id, &title)?;
+            }
+        }
         period_month_dir(&conn, dest_period_id)
             .ok_or_else(|| "Couldn't locate the destination folder.".to_string())?
     };
@@ -4797,6 +4874,19 @@ fn rename_rewards_in(conn: &rusqlite::Connection, items: &[RenameItem], log: boo
         if stem.is_empty() {
             return Err("Name can’t be empty.".into());
         }
+        // right in a year (no category folder around it): not a card's or month's name
+        let place: Option<(i64, Option<String>)> = conn
+            .query_row(
+                "SELECT period_id, category FROM rewards WHERE id = ?1",
+                rusqlite::params![it.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+        if let Some((period_id, None)) = place {
+            if db::folder_key(&title) != db::folder_key(&cur_title) {
+                check_reward_name(conn, period_id, &title)?;
+            }
+        }
         let parent = std::path::Path::new(&folder)
             .parent()
             .ok_or("Bad reward path.")?
@@ -5640,6 +5730,7 @@ fn commit_import(
         .filter(|r| db::artist_id_by_name(&conn, &r.artist).ok().flatten().is_none())
         .map(|r| r.artist.clone())
         .collect();
+    let rewards = free_import_names(&conn, rewards)?;
     let summary = indexer::commit(&conn, &rewards, open_as_cards).map_err(map_err)?;
     // an import is on purpose, so everything gets the "new" badge (also known folders)
     let folders: Vec<String> = rewards.iter().map(|r| r.folder.clone()).collect();
@@ -5725,6 +5816,42 @@ fn commit_import(
     db::checkpoint(&conn);
     allow_asset_dir(&app, &source);
     Ok(summary)
+}
+
+/// A reward imported right into a year (or Misc) with the name of one of the year's cards
+/// or months becomes "Name (2)": Organize would put it into that card's folder and the
+/// next rescan would mix them. Its category folder, when it has one, is what sits in the
+/// year, so that one gets the number.
+fn free_import_names(
+    conn: &rusqlite::Connection,
+    mut rewards: Vec<ResolvedReward>,
+) -> Result<Vec<ResolvedReward>, String> {
+    for r in rewards.iter_mut() {
+        if r.root || r.number.is_some() {
+            continue;
+        }
+        // a new creator has no cards yet
+        let Some(artist_id) = db::artist_id_by_name(conn, &r.artist).map_err(map_err)? else {
+            continue;
+        };
+        let plat = r.platform.as_deref();
+        // where the commit will put it (custom: the typed names, only a known year has cards)
+        let (year, in_month) = match indexer::custom_word(r.custom_year.as_deref()) {
+            Some(name) => match db::custom_year_known(conn, artist_id, plat, &name).map_err(map_err)? {
+                Some(y) => (Some(y), indexer::custom_word(r.custom_month.as_deref()).is_some()),
+                None => continue,
+            },
+            None => (r.year, r.month.is_some()),
+        };
+        if in_month {
+            continue;
+        }
+        match r.category.as_mut() {
+            Some(c) => *c = db::free_reward_name(conn, artist_id, plat, year, None, None, c).map_err(map_err)?,
+            None => r.title = db::free_reward_name(conn, artist_id, plat, year, None, None, &r.title).map_err(map_err)?,
+        }
+    }
+    Ok(rewards)
 }
 
 /// async so it runs on a worker thread: the import's loading bar follows its

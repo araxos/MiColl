@@ -1104,6 +1104,142 @@ pub fn names_year(year: Option<i64>) -> i64 {
     year.unwrap_or(MISC_CARD_YEAR)
 }
 
+/// A folder name as the disk sees it: cleaned like every folder MiColl makes, and
+/// Windows doesn't tell "Bilder" from "bilder".
+pub fn folder_key(name: &str) -> String {
+    crate::organize::sanitize(name.trim()).to_lowercase()
+}
+
+/// What a folder with this name right in a year (or in Misc) would be read as by a rescan
+/// instead of a reward: one of the year's cards ("Videos") or one of its months. Only the
+/// folders right in a year or in Misc of a monthly or custom platform can clash, inside a
+/// month or a card every folder is a reward. None = the name is free.
+pub fn reserved_folder(
+    conn: &Connection,
+    artist_id: i64,
+    platform: Option<&str>,
+    year: Option<i64>,
+    month: Option<i64>,
+    number: Option<i64>,
+    name: &str,
+) -> rusqlite::Result<Option<String>> {
+    if month.is_some() || number.is_some() {
+        return Ok(None);
+    }
+    let artist: Option<String> = conn
+        .query_row("SELECT name FROM artists WHERE id = ?1", params![artist_id], |r| r.get(0))
+        .optional()?;
+    let Some(artist) = artist else {
+        return Ok(None);
+    };
+    let style = match artist_style(conn, &artist, platform)? {
+        Some((_, s)) if s == "monthly" || s == "custom" => s,
+        _ => return Ok(None),
+    };
+    // a custom Misc is only rewards
+    if style == "custom" && year.is_none() {
+        return Ok(None);
+    }
+    let key = folder_key(name);
+    // a month's folder ("03") in a year
+    if year.is_some() {
+        if let Some(m) = real_month(&key) {
+            return Ok(Some(format!("{m:02}")));
+        }
+    }
+    // the year's cards (monthly: the named ones from 13 on, custom: every month)
+    let first = if style == "monthly" { FIRST_NAMED_MONTH } else { 1 };
+    let mut stmt = conn.prepare_cached(
+        "SELECT name FROM custom_names
+          WHERE artist_id = ?1 AND platform = ?2 AND year = ?3 AND month >= ?4",
+    )?;
+    let names = stmt
+        .query_map(params![artist_id, custom_scope(platform), names_year(year), first], |r| {
+            r.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(names.into_iter().find(|n| folder_key(n) == key))
+}
+
+/// reserved_folder for the period a folder goes into.
+pub fn reserved_in_period(conn: &Connection, period_id: i64, name: &str) -> rusqlite::Result<Option<String>> {
+    let row: Option<(i64, Option<String>, Option<i64>, Option<i64>, Option<i64>)> = conn
+        .query_row(
+            "SELECT artist_id, platform, year, month, number FROM periods WHERE id = ?1",
+            params![period_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()?;
+    match row {
+        Some((a, p, y, m, n)) => reserved_folder(conn, a, p.as_deref(), y, m, n, name),
+        None => Ok(None),
+    }
+}
+
+/// The first of "name", "name (2)", "name (3)" … that is free in that year (see
+/// reserved_folder). For imports and moves, which shouldn't fail over a name.
+#[allow(clippy::too_many_arguments)]
+pub fn free_reward_name(
+    conn: &Connection,
+    artist_id: i64,
+    platform: Option<&str>,
+    year: Option<i64>,
+    month: Option<i64>,
+    number: Option<i64>,
+    name: &str,
+) -> rusqlite::Result<String> {
+    if reserved_folder(conn, artist_id, platform, year, month, number, name)?.is_none() {
+        return Ok(name.to_string());
+    }
+    let mut i = 2;
+    loop {
+        let cand = format!("{} ({i})", name.trim());
+        if reserved_folder(conn, artist_id, platform, year, month, number, &cand)?.is_none() {
+            return Ok(cand);
+        }
+        i += 1;
+    }
+}
+
+/// A reward right in this year (or in Misc) whose folder there has this name: its own
+/// folder, or its category's. A new card or month of that name would take it over.
+pub fn year_reward_named(
+    conn: &Connection,
+    artist_id: i64,
+    platform: Option<&str>,
+    year: Option<i64>,
+    name: &str,
+) -> rusqlite::Result<Option<String>> {
+    let key = folder_key(name);
+    let mut stmt = conn.prepare_cached(
+        "SELECT r.title, r.category, r.folder_path FROM rewards r JOIN periods p ON p.id = r.period_id
+          WHERE p.artist_id = ?1 AND COALESCE(p.platform, 'Unsorted') = ?2
+            AND p.year IS ?3 AND p.month IS NULL AND p.number IS NULL",
+    )?;
+    let rows = stmt
+        .query_map(params![artist_id, custom_scope(platform), year], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (title, category, folder) in rows {
+        // what sits right in the year: its category's folder, else its own (a wish or
+        // template placeholder has no folder yet, it gets its title)
+        let top = match &category {
+            Some(c) => folder_key(c),
+            None if folder.contains('\u{1}') => folder_key(&title),
+            None => std::path::Path::new(&folder)
+                .file_name()
+                .map(|f| folder_key(&f.to_string_lossy()))
+                .unwrap_or_else(|| folder_key(&title)),
+        };
+        // the title too: Organize would give it a folder of that name
+        if top == key || (category.is_none() && folder_key(&title) == key) {
+            return Ok(Some(title));
+        }
+    }
+    Ok(None)
+}
+
 /// The label of a period without a year: a named card in Misc has its name, the rest
 /// is "Misc".
 pub fn misc_label(

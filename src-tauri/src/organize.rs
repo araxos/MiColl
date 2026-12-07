@@ -363,6 +363,27 @@ pub fn organize_collection(
         }
         progress(done.min(todo), todo, &row.title);
         done += 1;
+        // right in a year with the name of one of its cards or months: moving would put
+        // it into that card's folder and the next rescan would mix them
+        if row.month.is_none() && row.number.is_none() && !row.is_root {
+            let top = row.category.as_deref().unwrap_or(&row.title);
+            let artist_id = crate::db::artist_id_by_name(conn, &row.artist).map_err(|e| e.to_string())?;
+            let clash = match artist_id {
+                Some(id) => crate::db::reserved_folder(conn, id, row.platform.as_deref(), row.year, None, None, top)
+                    .map_err(|e| e.to_string())?,
+                None => None,
+            };
+            if let Some(what) = clash {
+                sum.skipped += 1;
+                if sum.errors.len() < 10 {
+                    sum.errors.push(format!(
+                        "{}: “{top}” is also the card or month “{what}” of its year, they would share                          one folder. Rename it and re-run Organize",
+                        row.title
+                    ));
+                }
+                continue;
+            }
+        }
         // another reward already has that folder (same name in the same month).
         // moving would merge the files and then fail the UNIQUE index, so skip it
         let taken: Option<i64> = conn
@@ -1179,6 +1200,91 @@ mod tests {
         indexer::upsert_period(&conn, id, Some("Patreon"), None, Some(extra), None, "Extras", &key, false).unwrap();
         db::delete_rewards(&conn, &[]).unwrap();
         assert!(periods_of(&conn).contains(&("Extras".to_string(), None, Some(14), 0)));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// a reward right in a year can't take the folder of one of the year's cards or
+    /// months: the names are refused (or numbered on import) and Organize never merges
+    /// the two
+    #[test]
+    fn rewards_and_cards_never_share_a_folder() {
+        let base = std::env::temp_dir().join(format!("micoll_clash_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let coll = base.join("coll");
+        let nora = coll.join("MiColl/Nora/Patreon");
+        for f in ["2026/03/Set/01.jpg", "2026/Loose/02.jpg", "Misc/Undated/03.jpg"] {
+            touch(&nora.join(f));
+        }
+        // the import that would clash, still outside the collection
+        touch(&base.join("in/Pictures/04.jpg"));
+        let conn = db::open(&base.join("t.db")).unwrap();
+        let managed_root = db::Root {
+            id: 1,
+            path: coll.join("MiColl").to_string_lossy().to_string(),
+            label: None,
+            default_platform: None,
+        };
+        indexer::scan_root(&conn, &managed_root).unwrap();
+        let id = db::artist_id_by_name(&conn, "Nora").unwrap().unwrap();
+        let p = Some("Patreon");
+        db::custom_month(&conn, id, p, 2026, "Pictures").unwrap();
+        db::custom_month(&conn, id, p, 2026, "Pictures (2)").unwrap();
+        db::custom_month(&conn, id, p, db::MISC_CARD_YEAR, "Clips").unwrap();
+
+        // right in the year: the cards (any case, as the disk sees it) and the months
+        let r = |y: Option<i64>, m: Option<i64>, n: &str| db::reserved_folder(&conn, id, p, y, m, None, n).unwrap();
+        assert_eq!(r(Some(2026), None, "pictures").as_deref(), Some("Pictures"));
+        assert_eq!(r(Some(2026), None, " Pictures. ").as_deref(), Some("Pictures"));
+        assert_eq!(r(Some(2026), None, "03").as_deref(), Some("03"));
+        assert_eq!(r(Some(2026), None, "Holiday"), None);
+        // a year's card is free in another year, inside a month every name is free
+        assert_eq!(r(Some(2025), None, "Pictures"), None);
+        assert_eq!(r(Some(2026), Some(3), "Pictures"), None);
+        // Misc: its own cards, a month's number is no month there
+        assert_eq!(r(None, None, "clips").as_deref(), Some("Clips"));
+        assert_eq!(r(None, None, "03"), None);
+        assert_eq!(r(None, None, "Pictures"), None);
+        // numbered on import: past every taken name
+        assert_eq!(db::free_reward_name(&conn, id, p, Some(2026), None, None, "Pictures").unwrap(), "Pictures (3)");
+        assert_eq!(db::free_reward_name(&conn, id, p, Some(2026), None, None, "Holiday").unwrap(), "Holiday");
+
+        // the other way round: a reward of that name right in the year
+        assert_eq!(db::year_reward_named(&conn, id, p, Some(2026), "LOOSE").unwrap().as_deref(), Some("Loose"));
+        assert_eq!(db::year_reward_named(&conn, id, p, None, "Undated").unwrap().as_deref(), Some("Undated"));
+        assert_eq!(db::year_reward_named(&conn, id, p, Some(2026), "Set"), Ok(None)); // that one is in 03
+
+        // a custom platform: every month of a year is taken, its Misc is free
+        db::set_artist_release_style(&conn, "Nora", "custom").unwrap();
+        let spring = db::custom_year(&conn, id, p, "Spring").unwrap();
+        db::custom_month(&conn, id, p, spring, "Beach").unwrap();
+        assert_eq!(db::reserved_folder(&conn, id, p, Some(spring), None, None, "beach").unwrap().as_deref(), Some("Beach"));
+        assert_eq!(db::reserved_folder(&conn, id, p, None, None, None, "Beach").unwrap(), None);
+        db::set_artist_release_style(&conn, "Nora", "monthly").unwrap();
+
+        // a reward that got the card's name anyway (an old library): Organize leaves it
+        // where it is instead of pouring it into the card's folder
+        let rows = vec![indexer::ResolvedReward {
+            artist: "Nora".into(),
+            platform: Some("Patreon".into()),
+            year: Some(2026),
+            month: None,
+            number: None,
+            category: None,
+            title: "Pictures".into(),
+            folder: base.join("in/Pictures").to_string_lossy().to_string(),
+            root: false,
+            extra: false,
+            tier: None,
+            custom_year: None,
+            custom_month: None,
+        }];
+        indexer::commit(&conn, &rows, None).unwrap();
+        std::fs::create_dir_all(nora.join("2026/Pictures")).unwrap(); // the card's folder
+        let s = organize_collection(&conn, &coll.to_string_lossy(), |_, _, _| {}).unwrap();
+        assert!(s.errors.iter().any(|e| e.contains("Pictures")), "{:?}", s.errors);
+        assert!(base.join("in/Pictures/04.jpg").exists());
+        assert!(std::fs::read_dir(nora.join("2026/Pictures")).unwrap().next().is_none());
 
         let _ = std::fs::remove_dir_all(&base);
     }

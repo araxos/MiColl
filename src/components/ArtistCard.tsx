@@ -1333,7 +1333,7 @@ function ArtistCardBase({
           // the height, like the pins), the dark floor goes on below it to the edge
           cyberFrame &&
             cn(
-              "!bottom-[9%] after:absolute after:inset-x-0 after:top-full after:h-screen after:content-['']",
+              "!bottom-[7%] !pb-1 after:absolute after:inset-x-0 after:top-full after:h-screen after:content-['']",
               cardMeta ? "after:bg-black/85" : "after:bg-black/65",
             ),
           // with hidden names fade the whole shadow with the text
