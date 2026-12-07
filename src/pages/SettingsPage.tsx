@@ -44,6 +44,8 @@ import {
   Flame,
   X,
   Smartphone,
+  SlidersHorizontal,
+  ShieldCheck,
 } from "lucide-react";
 import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/Button";
@@ -297,6 +299,37 @@ const SECTIONS: NavSection[] = [
       "about build release update updates updater upgrade install automatic automatically check changelog new latest license licenses third-party open source credits attribution",
   },
 ];
+
+/** The rail's groups, each with its sections as tabs on top. */
+interface NavGroup {
+  id: string;
+  label: string;
+  Icon: typeof Lock;
+  sections: string[];
+}
+
+const GROUPS: NavGroup[] = [
+  { id: "look", label: "Look", Icon: Palette, sections: ["appearance", "performance"] },
+  {
+    id: "collection",
+    label: "Collection",
+    Icon: FolderOpen,
+    sections: ["library", "content", "platforms", "templates", "history"],
+  },
+  { id: "safety", label: "Security & data", Icon: ShieldCheck, sections: ["security", "backup"] },
+  { id: "devices", label: "Devices & sharing", Icon: Smartphone, sections: ["misd", "phone", "sharing"] },
+  {
+    id: "general",
+    label: "General",
+    Icon: SlidersHorizontal,
+    sections: ["language", "sound", "shortcuts", "feedback", "version"],
+  },
+];
+
+const groupOf = (sectionId: string) => GROUPS.find((g) => g.sections.includes(sectionId)) ?? GROUPS[0];
+
+/** The open tab, kept while the app runs. */
+const TAB_KEY = "micoll.settingsTab";
 
 export function SettingsPage({ onLock }: { onLock: () => void }) {
   const t = useT();
@@ -1122,7 +1155,7 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
         ? "ruby-code"
         : "rounded bg-zinc-800 text-zinc-200";
 
-  // "Back" sits on the wallpaper, premium themes get a dark glass pill so it's visible
+  // the premium themes (their search field gets its own glass look)
   const premiumAccent =
     accent === "iridescent" || accent === "sakura" || accent === "cyberpunk" || ruby;
   // "No descriptions" (see lib/concise.ts): data-concise on the page + settings-desc on
@@ -1190,16 +1223,40 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
       const whole = !searching || (hits.length === 0 && metaHit(s.id));
       for (const u of units) u.hidden = !whole && !hits.includes(u);
       const any = whole || hits.length > 0;
-      sec.hidden = !any;
+      // not searching: only the open tab (the search shows every hit)
+      sec.hidden = !any || (!searching && s.id !== openId);
       if (any) alive.push(s.id);
     }
     // only write when it changed (no dependency list)
     setShownIds((prev) => (prev.join("|") === alive.join("|") ? prev : alive));
   });
 
-  // which section the rail highlights: the top one on screen
-  const [activeId, setActiveId] = useState<string>("appearance");
+  // the open tab. While searching every hit shows and the rail follows the top one on
+  // screen
+  const [activeId, setActiveIdRaw] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem(TAB_KEY) ?? "appearance";
+    } catch {
+      return "appearance";
+    }
+  });
+  const setActiveId = useCallback((id: string) => {
+    setActiveIdRaw(id);
+    try {
+      sessionStorage.setItem(TAB_KEY, id);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  // a tab that isn't there (browser, not backed): the first one that is
+  const openId = present.some((s) => s.id === activeId) ? activeId : (present[0]?.id ?? "appearance");
+  const openGroup = groupOf(openId);
+  // the last tab per group, so a group opens where it was left
+  const lastTab = useRef<Record<string, string>>({});
+  lastTab.current[openGroup.id] = openId;
+  const contentRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (!searching) return;
     const els = shown
       .map((s) => document.getElementById(s.id))
       .filter((e): e is HTMLElement => !!e);
@@ -1217,15 +1274,48 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
     els.forEach((e) => io.observe(e));
     return () => io.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown.map((s) => s.id).join(","), backed]);
+  }, [shown.map((s) => s.id).join(","), backed, searching]);
 
   const goTo = (id: string) => {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    document
-      .getElementById(id)
-      ?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
     setActiveId(id);
+    if (searching) {
+      document
+        .getElementById(id)
+        ?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+      return;
+    }
+    // another tab starts at the top, with the tabs in view (the page scrolls under the
+    // toolbar, so not "above the window" but "above the scroll area")
+    requestAnimationFrame(() => contentRef.current?.scrollIntoView({ block: "start" }));
   };
+  // a group opens its last tab (or its first)
+  const openGroupAt = (g: NavGroup) => {
+    const ids = g.sections.filter((id) => shown.some((s) => s.id === id));
+    if (!ids.length) return;
+    const last = lastTab.current[g.id];
+    goTo(searching || !last || !ids.includes(last) ? ids[0] : last);
+  };
+  /** A rail entry / a tab: the picked one in the accent (same look in both places). */
+  const navBtn = (on: boolean) =>
+    cn(
+      "flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors",
+      on
+        ? ruby
+          ? "ruby-chip ruby-chip--on font-medium"
+          : premiumAccent
+            ? "bg-white/10 font-medium text-zinc-100"
+            : // normal themes: the picked one in the accent, not plain grey
+              "bg-brand-500/20 font-medium text-brand-50 ring-1 ring-inset ring-brand-300/30 [&>svg]:text-brand-200"
+        : premiumAccent
+          ? "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+          : "text-zinc-400 hover:bg-brand-500/10 hover:text-zinc-100",
+    );
+  // the groups with something to show (all of them, or those with a hit)
+  const shownGroups = GROUPS.filter((g) => g.sections.some((id) => shown.some((s) => s.id === id)));
+  const tabs = openGroup.sections
+    .map((id) => present.find((s) => s.id === id))
+    .filter((s): s is NavSection => !!s);
 
   // /settings#history (top bar button): jump to that section. Again a bit later,
   // the panels above fill in async and push it down
@@ -1252,43 +1342,21 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
     { id: "misd", node: <SdPanel backed={backed} /> },
     { id: "phone", node: <PhonePanel backed={backed} /> },
   ];
-  const backBtnClass = !premiumAccent
-    ? undefined
-    : cn(
-        "border backdrop-blur-md shadow-lg shadow-black/25",
-        accent === "iridescent"
-          ? "border-white/15 !bg-zinc-900/55 !text-zinc-100 hover:!bg-zinc-900/80"
-          : accent === "sakura"
-            ? "border-[#f9a8d4]/30 !bg-zinc-900/50 !text-zinc-100 hover:!bg-zinc-900/75"
-            : ruby
-              ? "ruby-chip"
-              : "!rounded-none border-[#fcee0a]/50 !bg-zinc-950/60 !text-zinc-100 hover:!bg-zinc-950/85",
-      );
-
-  return (
-    <Layout
-      onLock={onLock}
-      titleSlot={<span className="font-medium text-zinc-100">{t("Settings")}</span>}
-      // Back left, search middle, "no descriptions" right. In the Layout toolbar
-      // so Back is always reachable.
-      toolbar={
-        <div className="mx-auto flex max-w-5xl items-center gap-3 px-6 pb-4 pt-6 lg:gap-6">
-          {/* Back is as wide as the rail so the search lines up with the boxes */}
-          <div className="shrink-0 lg:w-52">
-            <Button
-              variant="ghost"
-              size="sm"
-              // Back goes to the previous page, the dashboard only if there is none
-              onClick={() => upNavigate("/", () => true)}
-              className={cn(premiumAccent ? "" : "-ml-2", backBtnClass)}
-            >
-              <ChevronLeft className="h-4 w-4" />
-              {t("Back")}
-            </Button>
-          </div>
-
-          {/* searches only these settings (Ctrl+K searches the library) */}
-          <div className="relative min-w-0 flex-1">
+  // the rail's parts: back, the search, the groups (the open one with its tabs), Simple Mode
+  const backBtn = (
+    <button
+      // Back goes to the previous page, the dashboard only if there is none
+      onClick={() => upNavigate("/", () => true)}
+      title={t("Back")}
+      className={cn(navBtn(false), "w-full")}
+    >
+      <ChevronLeft className="h-4 w-4 shrink-0" />
+      <span className="truncate font-medium text-zinc-100">{t("Settings")}</span>
+    </button>
+  );
+  // searches only these settings (Ctrl+K searches the library)
+  const searchBox = (
+          <div className="relative min-w-0">
             {/* z-10 so the icon isn't covered by the input (backdrop-blur makes it a
                 stacking context).
                 white only where grey would disappear */}
@@ -1307,10 +1375,13 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
               placeholder={t("Search settings…")}
               aria-label={t("Search settings")}
               className={cn(
-                "h-9 w-full pl-9 pr-8 text-sm text-zinc-100 shadow-lg shadow-black/20 outline-none transition-colors placeholder:text-white",
+                // no dark drop shadow on iridescent: it drew a thin black edge round the light field
+                "h-9 w-full pl-9 pr-8 text-sm text-zinc-100 outline-none transition-colors placeholder:text-white",
+                !irid && "shadow-lg shadow-black/20",
                 premiumAccent
                   ? accent === "iridescent"
-                    ? "rounded-lg border border-white/15 bg-zinc-900/55 backdrop-blur-md focus:border-white/40"
+                    ? // frosted like the rail it sits in (a dark field looked like a hole)
+                      "rounded-lg border border-white/25 bg-white/15 backdrop-blur-md focus:border-white/50 focus:bg-white/20"
                     : accent === "sakura"
                       ? "rounded-lg border border-[#f9a8d4]/30 bg-zinc-900/50 backdrop-blur-md focus:border-[#f9a8d4]/70"
                       : ruby
@@ -1337,84 +1408,115 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
             )}
           </div>
 
-          <div
-            className={cn(
-              "flex items-center gap-2.5 px-3 py-1.5 text-sm",
-              premiumAccent
-                ? cn(
-                    "border shadow-lg shadow-black/25 backdrop-blur-md",
-                    accent === "iridescent"
-                      ? "rounded-lg border-white/15 bg-zinc-900/55 text-zinc-100"
-                      : accent === "sakura"
-                        ? "rounded-lg border-[#f9a8d4]/30 bg-zinc-900/50 text-zinc-100"
-                        : ruby
-                          ? "rounded-lg border-[#ff7aa8]/50 bg-[#080206]/70 text-zinc-100"
-                          : "rounded-none border-[#fcee0a]/50 bg-zinc-950/60 text-zinc-100",
-                  )
-                : "rounded-lg text-zinc-400",
-            )}
-            title={t("Simple mode — hide the explanatory text, keep only headings and controls")}
-          >
-            <span>{t("Simple Mode")}</span>
-            <Toggle checked={concise} onChange={setConcise} />
-          </div>
-        </div>
-      }
+  );
+  const simpleToggle = (
+    <label
+      className={cn(navBtn(false), "w-full cursor-pointer justify-between")}
+      title={t("Simple mode — hide the explanatory text, keep only headings and controls")}
     >
-      {/* no top padding, the toolbar gives the gap */}
+      <span className="truncate">{t("Simple Mode")}</span>
+      <Toggle checked={concise} onChange={setConcise} />
+    </label>
+  );
+  // a group, and under the open one its tabs (while searching: the sections with a hit)
+  const groupList = shown.length === 0 ? (
+    <p className="px-2.5 py-1.5 text-sm text-zinc-500">{t("No matches")}</p>
+  ) : (
+    <ul className="space-y-0.5">
+      {shownGroups.map((g) => {
+        const open = openGroup.id === g.id;
+        const subs = g.sections
+          .map((id) => (searching ? shown : present).find((s) => s.id === id))
+          .filter((s): s is NavSection => !!s);
+        return (
+          <li key={g.id}>
+            <button
+              onClick={() => openGroupAt(g)}
+              title={subs.map((s) => t(s.label)).join(" · ")}
+              className={cn("w-full", navBtn(open && subs.length <= 1))}
+            >
+              <g.Icon className="h-4 w-4 shrink-0" />
+              <span className="truncate">{t(g.label)}</span>
+            </button>
+            {open && subs.length > 1 && (
+              <ul className="mb-1 ml-[1.05rem] mt-0.5 space-y-0.5 border-l border-white/10 pl-2">
+                {subs.map((s) => (
+                  <li key={s.id}>
+                    <button onClick={() => goTo(s.id)} className={cn(navBtn(openId === s.id), "w-full py-1")}>
+                      <s.Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{t(s.label)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+  const railBox = "rounded-2xl border border-white/10 bg-zinc-900/55 p-2 shadow-xl shadow-black/20 backdrop-blur-lg";
+
+  return (
+    <Layout onLock={onLock} titleSlot={<span className="font-medium text-zinc-100">{t("Settings")}</span>}>
       {/* data-drop-block: nothing to import into here */}
       <div
-        className="settings-body mx-auto max-w-5xl px-6 pb-6"
+        className="settings-body mx-auto max-w-5xl px-6 pb-6 pt-6"
         data-concise={concise ? "1" : undefined}
         data-drop-block=""
       >
         <div className="flex gap-6">
-        {/* quick links + the installed version below, sticky, hidden on narrow windows */}
-        <div className="sticky top-4 hidden h-fit w-52 shrink-0 space-y-3 lg:block">
-        <nav className="rounded-2xl border border-white/10 bg-zinc-900/55 p-2 shadow-xl shadow-black/20 backdrop-blur-lg">
-          {shown.length === 0 ? (
-            <p className="px-2.5 py-1.5 text-sm text-zinc-500">{t("No matches")}</p>
-          ) : (
-            <ul className="space-y-0.5">
-              {shown.map((s) => (
-                <li key={s.id}>
-                  <button
-                    onClick={() => goTo(s.id)}
-                    title={t(s.label)}
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors",
-                      activeId === s.id
-                        ? ruby
-                          ? "ruby-chip ruby-chip--on font-medium"
-                          : premiumAccent
-                          ? "bg-white/10 font-medium text-zinc-100"
-                          : // normal themes: the picked section in the accent, not plain grey
-                            "bg-brand-500/20 font-medium text-brand-50 ring-1 ring-inset ring-brand-300/30 [&>svg]:text-brand-200"
-                        : premiumAccent
-                          ? "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
-                          : "text-zinc-400 hover:bg-brand-500/10 hover:text-zinc-100",
-                    )}
-                  >
-                    <s.Icon className="h-4 w-4 shrink-0" />
-                    <span className="truncate">{t(s.label)}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </nav>
-        {/* the installed version at a glance, a click jumps to Version */}
-        <button
-          onClick={() => goTo("version")}
-          title={t("Version")}
-          className="settings-version flex w-full items-baseline justify-between gap-2 rounded-2xl border border-white/10 bg-zinc-900/55 px-4 py-3 text-left shadow-xl shadow-black/20 backdrop-blur-lg transition-colors hover:bg-zinc-900/70"
-        >
-          <span className="settings-title text-sm font-bold tracking-tight text-zinc-50">MiColl</span>
-          <span className="font-mono text-xs text-zinc-400">v{appVersion}</span>
-        </button>
+        {/* the rail: everything to get around in one place, it stays while the page
+            scrolls. Hidden on narrow windows (the same parts sit on top there). */}
+        <div className="sticky top-4 hidden h-fit max-h-[calc(100vh-7rem)] w-56 shrink-0 space-y-3 overflow-y-auto lg:block">
+          <nav className={cn(railBox, "space-y-2")}>
+            {backBtn}
+            {searchBox}
+            {groupList}
+            <div className="border-t border-white/10 pt-2">{simpleToggle}</div>
+          </nav>
+          {/* the installed version at a glance, a click opens Version */}
+          <button
+            onClick={() => goTo("version")}
+            title={t("Version")}
+            className="settings-version flex w-full items-baseline justify-between gap-2 rounded-2xl border border-white/10 bg-zinc-900/55 px-4 py-3 text-left shadow-xl shadow-black/20 backdrop-blur-lg transition-colors hover:bg-zinc-900/70"
+          >
+            <span className="settings-title text-sm font-bold tracking-tight text-zinc-50">MiColl</span>
+            <span className="font-mono text-xs text-zinc-400">v{appVersion}</span>
+          </button>
         </div>
 
-        <div className="min-w-0 flex-1 space-y-6">
+        <div ref={contentRef} className="min-w-0 flex-1 scroll-mt-4 space-y-6">
+        {/* narrow window: no rail, its parts on top (the groups, then the open one's tabs) */}
+        <div className={cn(railBox, "space-y-2 lg:hidden")}>
+          <div className="flex items-center gap-2">
+            <div className="w-36 shrink-0">{backBtn}</div>
+            <div className="min-w-0 flex-1">{searchBox}</div>
+            <div className="w-44 shrink-0">{simpleToggle}</div>
+          </div>
+          {!searching && (
+            <>
+              <div className="flex flex-wrap gap-1 border-t border-white/10 pt-2">
+                {shownGroups.map((g) => (
+                  <button key={g.id} onClick={() => openGroupAt(g)} className={navBtn(openGroup.id === g.id)}>
+                    <g.Icon className="h-4 w-4 shrink-0" />
+                    <span>{t(g.label)}</span>
+                  </button>
+                ))}
+              </div>
+              {tabs.length > 1 && (
+                <div className="flex flex-wrap gap-1">
+                  {tabs.map((s) => (
+                    <button key={s.id} onClick={() => goTo(s.id)} className={navBtn(openId === s.id)}>
+                      <s.Icon className="h-4 w-4 shrink-0" />
+                      <span>{t(s.label)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
         {searching && shown.length === 0 && (
           <div className={cn(glass, "text-center text-sm text-zinc-400")}>
             {tf("No settings match “{query}”.", { query: query.trim() })}

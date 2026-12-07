@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useFx, useFxIdle } from "@/lib/fx";
 
 /**
@@ -13,9 +13,22 @@ import { useFx, useFxIdle } from "@/lib/fx";
 export const CARD_CLIP =
   "polygon(0.588% 5.833%, 8.235% 0.417%, 69.412% 0.417%, 73.529% 3.333%, 99.412% 3.333%, 99.412% 80.833%, 94.118% 84.583%, 94.118% 99.583%, 29.412% 99.583%, 25.294% 96.667%, 0.588% 96.667%)";
 
-/** Fine contact lines along the bottom edge (memory chip look): many thin lines close
- * together, standing on the bottom edge (y 474), every third one a bit longer. */
-const PINS = Array.from({ length: 30 }, (_, i) => ({ x: 108 + i * 7, h: i % 3 === 0 ? 22 : 15 }));
+/**
+ * The chip's contact strip along the bottom (memory card look): a dark pad that follows
+ * the outline's bottom 4 units in, black at the bottom fading out toward its top, and gold
+ * contacts on it across the whole width. The long ones (every third) all reach up to
+ * y 450, their feet follow the pad, so over the higher left part they're shorter; a
+ * short one is always 15/22 of a long one there.
+ */
+const PAD = "M6,446 L312,446 L318,452 L318,474 L100,474 L86,460 L6,460 Z";
+/** The pad's bottom at x (its slant between x 86 and 100). */
+const padBottom = (x: number) => (x >= 100 ? 474 : x <= 86 ? 460 : 460 + (x - 86));
+const PINS = Array.from({ length: 44 }, (_, i) => {
+  const x = 10 + i * 7;
+  const foot = padBottom(x) - 2;
+  const h = i % 3 === 0 ? foot - 450 : ((foot - 450) * 15) / 22;
+  return { x, top: foot - h, h };
+});
 
 const OUTLINE =
   "M2,28 L28,2 L236,2 L250,16 L338,16 L338,388 L320,406 L320,478 L100,478 L86,464 L2,464 Z";
@@ -30,13 +43,6 @@ function Frame({ color }: { color: string }) {
       {/* tabs on the right edge */}
       <rect x={322} y={296} width={14} height={30} fill={color} stroke="none" />
       <rect x={326} y={60} width={6} height={6} fill={color} stroke="none" />
-      {/* the contact lines along the bottom, like a memory chip */}
-      <path
-        d={PINS.map((p) => `M${p.x},474 L${p.x},${474 - p.h}`).join(" ")}
-        strokeWidth={1}
-        opacity={0.85}
-        vectorEffect="non-scaling-stroke"
-      />
       <path d="M330,404 L330,440" vectorEffect="non-scaling-stroke" />
     </g>
   );
@@ -52,6 +58,9 @@ export function CyberCardFrame({ tone, wave = 0 }: { tone: "yellow" | "cyan"; wa
   // the ghosts use the two other colors
   const ghostA = tone === "yellow" ? "#00F0FF" : "#FCEE0A";
   const ghostB = "#FF003C";
+  // the contacts' gold, one gradient per card
+  // (only letters/digits, React's id has characters url(#…) may not take)
+  const gold = "cp-gold" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
   return (
     <svg
       aria-hidden
@@ -82,7 +91,24 @@ export function CyberCardFrame({ tone, wave = 0 }: { tone: "yellow" | "cyan"; wa
           </g>
         </>
       )}
+      {/* the chip's contact strip: the dark pad, then the gold contacts on it */}
+      <defs>
+        <linearGradient id={gold} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#fff2b0" />
+          <stop offset="0.5" stopColor="#d9a93a" />
+          <stop offset="1" stopColor="#8a6418" />
+        </linearGradient>
+        {/* the pad: black at the bottom, see-through at the top */}
+        <linearGradient id={`${gold}-pad`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#030305" stopOpacity={0} />
+          <stop offset="1" stopColor="#030305" stopOpacity={0.95} />
+        </linearGradient>
+      </defs>
+      <path d={PAD} fill={`url(#${gold}-pad)`} />
       <Frame color={main} />
+      {PINS.map((p) => (
+        <rect key={p.x} x={p.x - 1.6} y={p.top} width={3.2} height={p.h} fill={`url(#${gold})`} />
+      ))}
     </svg>
   );
 }

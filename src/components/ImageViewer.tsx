@@ -2102,8 +2102,11 @@ export function ImageViewer({
           chromeFade,
         )}
       >
-        <div data-tauri-drag-region className="min-w-0">
-          <div className="truncate text-sm font-medium text-zinc-100">{current.title}</div>
+        {/* a long name stops at half the bar with "…" (full name on hover) */}
+        <div data-tauri-drag-region className="min-w-0 max-w-[50%]">
+          <div className="truncate text-sm font-medium text-zinc-100" title={current.title}>
+            {current.title}
+          </div>
           <div className="text-xs text-zinc-500">
             {gridOn ? tp("{n} files", items.length) : tf("{i} of {n}", { i: index + 1, n: items.length })}
             {!comfy && shownDims ? ` · ${shownDims.w} × ${shownDims.h} px` : ""}

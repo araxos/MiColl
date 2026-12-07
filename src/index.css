@@ -10508,18 +10508,27 @@ html[data-animations="on"]:is([data-accent="original"], [data-accent="purple"], 
 [data-accent="cyberpunk"] .cp-dash-bar {
   column-gap: 10px;
 }
+/* Sized by the letters, not the number: the cut font's capitals are ~62% of its size
+   (its spikes reach far beyond), Orbitron's ~72%. At 1.3rem their body is ~13px, a bit
+   taller than Create Card's ~9px capitals. */
 [data-accent="cyberpunk"] .cp-dash-title {
   font-family: "MiColl Cut", var(--font-sans);
   font-weight: 400;
-  font-size: 1.6rem;
+  font-size: 1.3rem;
   letter-spacing: 0.02em;
+  /* yellow, extruded in light blue with a black layer at the back (like the settings
+     titles), not animated */
+  color: #fcee0a;
   text-shadow:
-    -2px 0 rgba(255, 43, 74, 0.85),
-    2px 0 rgba(0, 229, 255, 0.75);
+    1px 1px 0 #5ef6ff,
+    2px 2px 0 #5ef6ff,
+    3px 3px 0 #0a0a0a;
 }
 /* the count in the normal font, the cut one has no brackets */
 [data-accent="cyberpunk"] .cp-dash-title span {
   font-family: var(--font-sans);
+  /* capitals as tall as Create Card's */
+  font-size: 0.85rem;
   color: #5ef6ff;
   text-shadow: none;
 }
@@ -10538,10 +10547,24 @@ html[data-animations="on"]:is([data-accent="original"], [data-accent="purple"], 
   background: none;
 }
 [data-accent="cyberpunk"] .cp-sortbar button {
+  position: relative;
+  isolation: isolate;
   border-radius: 0;
   padding-inline: 11px;
 }
+/* the hover field leans like the dividers between the buttons */
+[data-accent="cyberpunk"] .cp-sortbar button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  transform: skewX(-22deg);
+  pointer-events: none;
+}
 [data-accent="cyberpunk"] .cp-sortbar button:hover {
+  background: none;
+}
+[data-accent="cyberpunk"] .cp-sortbar button:hover::before {
   background-color: rgba(94, 246, 255, 0.12);
 }
 [data-accent="cyberpunk"] .cp-sortbar button > svg.text-brand-300 {
@@ -10681,9 +10704,6 @@ html[data-animations="on"]:is([data-accent="original"], [data-accent="purple"], 
   [data-accent="cyberpunk"] .cp-dash-bar > div {
     gap: 4px;
   }
-  [data-accent="cyberpunk"] .cp-dash-title {
-    font-size: 1.35rem;
-  }
   [data-accent="cyberpunk"] .cp-sortbar button {
     padding-inline: 8px;
   }
@@ -10692,9 +10712,6 @@ html[data-animations="on"]:is([data-accent="original"], [data-accent="purple"], 
   }
 }
 @media (max-width: 1000px) {
-  [data-accent="cyberpunk"] .cp-dash-title {
-    font-size: 1.15rem;
-  }
   [data-accent="cyberpunk"] .cp-sortbar button {
     padding-inline: 6px;
   }
