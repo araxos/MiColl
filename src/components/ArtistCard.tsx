@@ -1174,6 +1174,7 @@ function ArtistCardBase({
             seed={artist.name}
             label={artist.name}
             rounded="rounded-none"
+            keep
           />
         </div>
       </div>

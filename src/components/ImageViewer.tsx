@@ -100,7 +100,7 @@ import {
   rescanReward,
 } from "@/api/library";
 import { VideoPlayer } from "@/components/VideoPlayer";
-import { useVideoFull } from "@/lib/videoPrefs";
+import { useVideoAutoNext, useVideoAutoplay, useVideoFull } from "@/lib/videoPrefs";
 import { save, open } from "@tauri-apps/plugin-dialog";
 import { SharePhoneModal } from "@/components/SharePhoneModal";
 import { ShareSheet, type ShareRequest } from "@/components/ShareSheet";
@@ -177,6 +177,16 @@ export interface ViewerItem {
    * Subfolder inside the reward folder ("" = the folder itself), for the filmstrip markers.
    */
   group?: string;
+}
+
+/** The reward folder a file is in: its folder without the subfolder it's grouped under. */
+function rewardFolderOf(it: ViewerItem): string {
+  const p = (it.path ?? "").replace(/\\/g, "/").toLowerCase();
+  const dir = p.slice(0, Math.max(0, p.lastIndexOf("/")));
+  const g = (it.group ?? "").replace(/\\/g, "/").toLowerCase();
+  if (!g) return dir;
+  const at = (dir + "/").lastIndexOf("/" + g + "/");
+  return at >= 0 ? dir.slice(0, at) : dir;
 }
 
 /** Real archives get the zip icon, other files the generic file icon. */
@@ -908,6 +918,12 @@ export function ImageViewer({
   const [onBars, setOnBars] = useState(false);
   // full view (the video's button): no strip under videos
   const videoFull = useVideoFull();
+  // the video went fullscreen: its frame goes over the bars and the strip
+  const [vidScreen, setVidScreen] = useState(false);
+  // videos wait for a click unless autoplay is on; one that follows the last one plays
+  const videoAutoplay = useVideoAutoplay();
+  const videoAutoNext = useVideoAutoNext();
+  const playNextRef = useRef<string | null>(null);
   // the strip's height: in comfy mode it lies over the stage, a video ends right on it
   const [stripH, setStripH] = useState(0);
   useEffect(() => {
@@ -1384,6 +1400,28 @@ export function ImageViewer({
   };
 
   const isVideo = current.kind === "video";
+
+  // the next video started; leaving it, it waits for a click again next time
+  useEffect(() => {
+    if (playNextRef.current && playNextRef.current !== current.id) playNextRef.current = null;
+  }, [current.id]);
+
+  // a video ended (repeat off): on to the next video in the same reward folder, if there is one
+  const playNextVideo = () => {
+    if (!videoAutoNext) return;
+    const root = rewardFolderOf(current);
+    if (!root) return;
+    for (let j = index + 1; j < items.length; j++) {
+      const it = items[j];
+      if (it.kind !== "video" || rewardFolderOf(it) !== root) continue;
+      playNextRef.current = it.id;
+      placedRef.current = true;
+      setDir(1);
+      setView(RESET);
+      setIndex(j);
+      return;
+    }
+  };
   // archives show a zip placeholder + "show in Explorer"
   const isArchive = current.kind === "archive";
 
@@ -2468,6 +2506,7 @@ export function ImageViewer({
               "isolate flex h-full w-full items-center justify-center",
               // slide needs both frames stacked (absolute)
               slide ? "absolute inset-0" : "relative",
+              vidScreen && "z-[100]",
             )}
           >
             {/* while a big picture is still being made, its filmstrip thumbnail (already
@@ -2494,6 +2533,11 @@ export function ImageViewer({
                   // nothing hides under the mouse or an open menu / panel
                   hold={onBars || showHelp || details || versOpen || !!ssMenu}
                   onHiddenChange={setVidHidden}
+                  onScreenChange={setVidScreen}
+                  viewerOptions
+                  topCovered={comfy}
+                  autoPlay={videoAutoplay || playNextRef.current === current.id}
+                  onEnded={playNextVideo}
                   // comfy: the strip lies over the bottom, the video ends right on it
                   insetBottom={comfy && !videoFull ? stripH : 0}
                   canFull

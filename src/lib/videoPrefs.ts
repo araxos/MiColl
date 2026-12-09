@@ -104,6 +104,28 @@ export function setVideoLoop(on: boolean) {
 }
 export const useVideoLoop = () => usePref(getVideoLoop);
 
+// videos start by themselves when opened in the viewer (off by default)
+const AUTOPLAY_KEY = "micoll.videoAutoplay";
+export function getVideoAutoplay(): boolean {
+  return read(AUTOPLAY_KEY) === "1";
+}
+export function setVideoAutoplay(on: boolean) {
+  write(AUTOPLAY_KEY, on ? "1" : "0");
+  changed();
+}
+export const useVideoAutoplay = () => usePref(getVideoAutoplay);
+
+// at the end (repeat off): on to the next video in the same reward (on by default)
+const AUTO_NEXT_KEY = "micoll.videoAutoNext";
+export function getVideoAutoNext(): boolean {
+  return read(AUTO_NEXT_KEY) !== "0";
+}
+export function setVideoAutoNext(on: boolean) {
+  write(AUTO_NEXT_KEY, on ? "1" : "0");
+  changed();
+}
+export const useVideoAutoNext = () => usePref(getVideoAutoNext);
+
 // full view: the viewer's strip goes for videos, the video reaches the bottom (off by default)
 const FULL_KEY = "micoll.videoFull";
 export function getVideoFull(): boolean {

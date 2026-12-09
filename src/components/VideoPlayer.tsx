@@ -5,6 +5,9 @@ import {
   Check,
   FastForward,
   Gauge,
+  Maximize,
+  Minimize,
+  MoreVertical,
   PanelBottomClose,
   PanelBottomOpen,
   Pause,
@@ -20,6 +23,7 @@ import { cn } from "@/lib/utils";
 import { useT, useTf } from "@/lib/i18n";
 import { useDialogTheme } from "@/lib/dialogTheme";
 import { isTauri, invoke } from "@/lib/tauri";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { clock, fineClock, moveScrub, scrubLabel, startScrub, type Scrub } from "@/lib/fineScrub";
 import { openVideoPip } from "@/lib/pip";
 import { useWatchTime } from "@/lib/watchTime";
@@ -28,6 +32,8 @@ import {
   getVideoVolume,
   RESUME_MIN_SECS,
   setVideoAutoHide,
+  setVideoAutoNext,
+  setVideoAutoplay,
   setVideoFull,
   setVideoLoop,
   setVideoRate,
@@ -36,6 +42,8 @@ import {
   setVideoVolume,
   SKIP_STEPS,
   useVideoAutoHide,
+  useVideoAutoNext,
+  useVideoAutoplay,
   useVideoFull,
   useVideoLoop,
   useVideoRate,
@@ -182,6 +190,12 @@ export interface VideoPlayerProps {
   canFull?: boolean;
   /** Its controls went / came back (the viewer hides its bars with them). */
   onHiddenChange?: (hidden: boolean) => void;
+  /** The viewer's top bar lies over the video's top (comfy): notices go below it. */
+  topCovered?: boolean;
+  /** Show the viewer's video options in ⋮ (autoplay, on to the next video). */
+  viewerOptions?: boolean;
+  /** Went fullscreen / back (the viewer lifts the player over its bars and strip). */
+  onScreenChange?: (on: boolean) => void;
 }
 
 /**
@@ -210,6 +224,9 @@ export function VideoPlayer({
   onHiddenChange,
   insetBottom = 0,
   canFull = false,
+  onScreenChange,
+  viewerOptions = false,
+  topCovered = false,
 }: VideoPlayerProps) {
   const t = useT();
   const tf = useTf();
@@ -225,6 +242,65 @@ export function VideoPlayer({
   const autoHide = useVideoAutoHide();
   const loop = useVideoLoop();
   const full = useVideoFull();
+  const autoplayPref = useVideoAutoplay();
+  const autoNext = useVideoAutoNext();
+
+  // ---- fullscreen (like on YouTube): the player covers the whole screen. The window
+  // goes fullscreen too, and back when it ends unless it already was (F11).
+  const [screen, setScreen] = useState(false);
+  const wasFull = useRef(false);
+  const setWinFull = (on: boolean) => {
+    if (!isTauri()) return;
+    const win = getCurrentWindow();
+    if (on) {
+      void win
+        .isFullscreen()
+        .then((was) => {
+          wasFull.current = was;
+          if (!was) return win.setFullscreen(true);
+        })
+        .catch(() => {});
+    } else if (!wasFull.current) void win.setFullscreen(false).catch(() => {});
+  };
+  const toggleScreen = () => {
+    setWinFull(!screen);
+    setScreen(!screen);
+  };
+  const menuOpen = useRef(false);
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
+  const screenCb = useRef(onScreenChange);
+  screenCb.current = onScreenChange;
+  useEffect(() => {
+    screenCb.current?.(screen);
+  }, [screen]);
+  // gone while fullscreen (closed, next file): the window comes back
+  useEffect(
+    () => () => {
+      if (!screenRef.current) return;
+      screenCb.current?.(false);
+      if (isTauri() && !wasFull.current) void getCurrentWindow().setFullscreen(false).catch(() => {});
+    },
+    [],
+  );
+  // Esc leaves fullscreen first (before the viewer would close)
+  useEffect(() => {
+    if (!screen) return;
+    const onKey = (e: KeyboardEvent) => {
+      // an open menu takes Esc first
+      if (e.key !== "Escape" || menuOpen.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setWinFull(false);
+      setScreen(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen]);
+  const fit = fill || screen;
+  const toggleScreenRef = useRef(toggleScreen);
+  toggleScreenRef.current = toggleScreen;
 
   // ---- the video's box: the video's own shape fitted into the space (never bigger than
   // the video unless it fills its window), so the controls sit on the video
@@ -240,7 +316,7 @@ export function VideoPlayer({
     return () => ro.disconnect();
   }, []);
   const box = (() => {
-    if (fill || !nat.w || !nat.h || !area.w || !area.h) return null;
+    if (fit || !nat.w || !nat.h || !area.w || !area.h) return null;
     // the space kept free at the bottom (the viewer's strip) isn't the video's
     const h = area.h - insetBottom;
     if (h <= 0) return null;
@@ -367,8 +443,17 @@ export function VideoPlayer({
   useEffect(() => () => window.clearTimeout(single.current), []);
   const onSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const b = e.currentTarget.getBoundingClientRect();
-    const side = e.clientX < b.left + b.width / 2 ? "left" : "right";
+    const x = (e.clientX - b.left) / b.width;
     const now = Date.now();
+    // the middle third: a double click goes fullscreen (and back)
+    if (x > 1 / 3 && x < 2 / 3) {
+      window.clearTimeout(single.current);
+      streak.current = 0;
+      if (e.detail === 2) toggleScreenRef.current();
+      else if (e.detail === 1) single.current = window.setTimeout(toggle, DOUBLE_MS);
+      return;
+    }
+    const side = x < 0.5 ? "left" : "right";
     if (e.detail >= 2 || now < streak.current) {
       window.clearTimeout(single.current);
       streak.current = now + STREAK_MS;
@@ -399,9 +484,31 @@ export function VideoPlayer({
   }, [poke]);
   // the settings menu sits on the page (fixed), so a small video doesn't cut it off
   const [menu, setMenu] = useState<{ bottom: number; right: number } | null>(null);
+  // the ⋮ menu: picture in picture, repeat, hiding, the skip step
+  const [more, setMore] = useState<{ bottom: number; right: number } | null>(null);
+  const menuAt = (e: React.MouseEvent<HTMLElement>) => {
+    const b = e.currentTarget.getBoundingClientRect();
+    return { bottom: window.innerHeight - b.top + 8, right: Math.max(8, window.innerWidth - b.right) };
+  };
+  // the volume bar slides out while the mouse is on the sound button (and while dragging it)
+  const [volDrag, setVolDrag] = useState(false);
   const [seeking, setSeeking] = useState<{ speed: number } | null>(null);
   const paused = !el || el.paused;
-  const hidden = autoHide && !paused && idle && !menu && !seeking && !hold;
+  const hidden = autoHide && !paused && idle && !menu && !more && !seeking && !volDrag && !hold;
+  menuOpen.current = !!(menu || more);
+  // Esc closes an open menu first (not the viewer)
+  useEffect(() => {
+    if (!menu && !more) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setMenu(null);
+      setMore(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [menu, more]);
   const hiddenCb = useRef(onHiddenChange);
   hiddenCb.current = onHiddenChange;
   useEffect(() => {
@@ -472,8 +579,8 @@ export function VideoPlayer({
     }
   };
 
-  // a narrow player (a small own window): no volume bar, the speed without its icon
-  const width = fill ? area.w : (box?.width ?? area.w);
+  // a narrow player (a small own window): the speed without its icon
+  const width = fit ? area.w : (box?.width ?? area.w);
   // (below ~560 px the whole row wouldn't fit and the buttons on the right got cut off)
   const narrow = width > 0 && width < 560;
   const dur = el && Number.isFinite(el.duration) ? el.duration : 0;
@@ -486,16 +593,19 @@ export function VideoPlayer({
   return (
     <div
       ref={areaRef}
-      className="pointer-events-none relative flex h-full w-full items-center justify-center"
-      style={insetBottom ? { paddingBottom: insetBottom } : undefined}
+      className={cn(
+        "pointer-events-none flex items-center justify-center",
+        screen ? "vid-screen fixed inset-0 z-[9999] bg-black" : "relative h-full w-full",
+      )}
+      style={insetBottom && !screen ? { paddingBottom: insetBottom } : undefined}
     >
       <div
         className={cn(
           "vid-player pointer-events-auto relative overflow-hidden bg-black",
-          fill ? "h-full w-full" : "rounded-lg shadow-2xl",
+          fit ? "h-full w-full" : "rounded-lg shadow-2xl",
           hidden && "cursor-none",
         )}
-        style={fill ? undefined : (box ?? { maxWidth: "100%", maxHeight: "100%" })}
+        style={fit ? undefined : (box ?? { maxWidth: "100%", maxHeight: "100%" })}
         onContextMenu={onContextMenu}
       >
         <video
@@ -516,7 +626,7 @@ export function VideoPlayer({
           }}
           onPlay={onPlay}
           onEnded={onEnded}
-          className={cn("block h-full w-full object-contain", !box && !fill && "max-h-full max-w-full")}
+          className={cn("block h-full w-full object-contain", !box && !fit && "max-h-full max-w-full")}
         />
 
         {/* clicks on the picture: play/pause, double click skips */}
@@ -550,7 +660,9 @@ export function VideoPlayer({
         {notice && (
           <div
             className={cn(
-              "absolute left-1/2 top-3 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-full bg-black/75 px-3 py-1.5 text-xs text-white shadow-lg",
+              "absolute left-1/2 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-full bg-black/75 px-3 py-1.5 text-xs text-white shadow-lg",
+              // under the viewer's bar in comfy (it would catch the click on "Start over")
+              topCovered && !screen ? "top-20" : "top-3",
               notice.error && "text-rose-200",
             )}
           >
@@ -610,44 +722,173 @@ export function VideoPlayer({
             <button onClick={toggle} className={btn} title={paused ? t("Play (Space)") : t("Pause (Space)")}>
               {paused ? <Play className="ml-0.5 h-4 w-4" fill="currentColor" /> : <Pause className="h-4 w-4" fill="currentColor" />}
             </button>
-            {/* sound: the button mutes, the bar next to it sets the volume */}
-            <button
-              onClick={() => el && (el.muted = !el.muted)}
-              className={btn}
-              title={el?.muted ? t("Sound on (M)") : t("Mute (M)")}
-            >
-              {vol === 0 ? <VolumeX className="h-4 w-4" /> : vol < 0.5 ? <Volume1 className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-            </button>
-            {!narrow && (
-              <Track
-                value={vol}
-                max={1}
-                label={t("Volume")}
-                className="w-20 shrink-0"
-                onChange={(v) => {
-                  if (!el) return;
-                  el.volume = v;
-                  el.muted = v === 0;
-                  setVideoVolume(v);
-                }}
-              />
-            )}
+            {/* sound: the button mutes, the bar slides out next to it on hover */}
+            <div className="group/vol flex shrink-0 items-center">
+              <button
+                onClick={() => el && (el.muted = !el.muted)}
+                className={btn}
+                title={el?.muted ? t("Sound on (M)") : t("Mute (M)")}
+              >
+                {vol === 0 ? <VolumeX className="h-4 w-4" /> : vol < 0.5 ? <Volume1 className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+              <div
+                className={cn(
+                  "vid-vol overflow-hidden transition-[width,opacity] duration-200 group-hover/vol:w-[5.5rem] group-hover/vol:opacity-100 group-focus-within/vol:w-[5.5rem] group-focus-within/vol:opacity-100",
+                  volDrag ? "w-[5.5rem] opacity-100" : "w-0 opacity-0",
+                )}
+              >
+                <Track
+                  value={vol}
+                  max={1}
+                  label={t("Volume")}
+                  className="mx-1.5 w-[4.75rem]"
+                  onDrag={(on) => setVolDrag(on)}
+                  onChange={(v) => {
+                    if (!el) return;
+                    el.volume = v;
+                    el.muted = v === 0;
+                    setVideoVolume(v);
+                  }}
+                />
+              </div>
+            </div>
             <span className="vid-time ml-1.5 truncate text-xs tabular-nums text-white">
               {seeking && seeking.speed < 1 ? fineClock(now) : clock(now)} <span className="text-white/60">/ {clock(dur)}</span>
             </span>
             <span className="flex-1" />
-            {/* speed, skip step and hiding, in a small menu */}
+            {/* more: picture in picture, repeat, hiding, the skip step */}
+            <button
+              onClick={(e) => {
+                const at = menuAt(e);
+                setMenu(null);
+                setMore((m) => (m ? null : at));
+              }}
+              className={btn}
+              data-active={more || undefined}
+              title={t("More options")}
+            >
+              <MoreVertical className="h-4 w-4" />
+            </button>
+            {more &&
+              createPortal(
+                <>
+                  <div className="fixed inset-0 z-[95]" onClick={() => setMore(null)} />
+                  <div
+                    className={cn(dlg.menu, "fixed z-[96] max-h-[calc(100vh-16px)] w-60 overflow-y-auto p-2 text-xs")}
+                    style={{ bottom: Math.min(more.bottom, window.innerHeight - 40), right: more.right }}
+                  >
+                    {canPip && isTauri() && (
+                      <button
+                        onClick={() => {
+                          setMore(null);
+                          void pip();
+                        }}
+                        className={cn("flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-zinc-200", dlg.menuRow)}
+                      >
+                        <PictureInPicture2 className="h-4 w-4 shrink-0" />
+                        <span>
+                          {t("Picture in picture")}
+                          <span className="block text-[10px] text-zinc-500">{t("Its own window, MiColl stays usable")}</span>
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setVideoLoop(!loop)}
+                      className={cn("flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-zinc-200", dlg.menuRow)}
+                    >
+                      <span className={cn("grid h-4 w-4 shrink-0 place-items-center", loop && dlg.accentText)}>
+                        {loop ? <Check className="h-4 w-4" /> : <Repeat className="h-4 w-4 opacity-60" />}
+                      </span>
+                      <span>{t("Repeat")}</span>
+                    </button>
+                    {viewerOptions && (
+                      <>
+                        <button
+                          onClick={() => setVideoAutoNext(!autoNext)}
+                          className={cn(
+                            "flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-zinc-200",
+                            dlg.menuRow,
+                            loop && "opacity-50",
+                          )}
+                        >
+                          <span className={cn("grid h-4 w-4 shrink-0 place-items-center", autoNext && dlg.accentText)}>
+                            {autoNext && <Check className="h-4 w-4" />}
+                          </span>
+                          <span>
+                            {t("Play the next video")}
+                            <span className="block text-[10px] text-zinc-500">
+                              {loop
+                                ? t("Only when repeat is off")
+                                : t("At the end, the next video in this reward starts")}
+                            </span>
+                          </span>
+                        </button>
+                        <button
+                          onClick={() => setVideoAutoplay(!autoplayPref)}
+                          className={cn("flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-zinc-200", dlg.menuRow)}
+                        >
+                          <span className={cn("grid h-4 w-4 shrink-0 place-items-center", autoplayPref && dlg.accentText)}>
+                            {autoplayPref && <Check className="h-4 w-4" />}
+                          </span>
+                          <span>
+                            {t("Autoplay")}
+                            <span className="block text-[10px] text-zinc-500">
+                              {t("Videos start by themselves when you open them")}
+                            </span>
+                          </span>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      onClick={() => setVideoAutoHide(!autoHide)}
+                      className={cn("flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-zinc-200", dlg.menuRow)}
+                    >
+                      <span className={cn("grid h-4 w-4 shrink-0 place-items-center", autoHide && dlg.accentText)}>
+                        {autoHide && <Check className="h-4 w-4" />}
+                      </span>
+                      <span>
+                        {t("Hide everything while it plays")}
+                        <span className="block text-[10px] text-zinc-500">
+                          {t("Controls, bars and the strip, after a moment without the mouse moving")}
+                        </span>
+                      </span>
+                    </button>
+                    <div className={cn("my-2 border-t", dlg.divider)} />
+                    <div className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
+                      {t("Double click skips")}
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {SKIP_STEPS.map((s) => (
+                        <button
+                          key={s}
+                          onClick={() => setVideoSkip(s)}
+                          className={cn(
+                            "rounded-md py-1 font-medium tabular-nums",
+                            skipSecs === s ? cn(dlg.menuRowOpen, dlg.accentText) : cn("text-zinc-300", dlg.menuRow),
+                          )}
+                        >
+                          {s}s
+                        </button>
+                      ))}
+                    </div>
+                    <div className="px-1 pt-1.5 text-[10px] text-zinc-500">
+                      {t("On the left or right third. In the middle it goes fullscreen.")}
+                    </div>
+                  </div>
+                </>,
+                document.body,
+              )}
+            {/* speed, in a small menu */}
             <div className="relative">
               <button
                 onClick={(e) => {
-                  const b = e.currentTarget.getBoundingClientRect();
-                  setMenu((m) =>
-                    m ? null : { bottom: window.innerHeight - b.top + 8, right: Math.max(8, window.innerWidth - b.right) },
-                  );
+                  const at = menuAt(e);
+                  setMore(null);
+                  setMenu((m) => (m ? null : at));
                 }}
                 className={cn(btn, "w-auto gap-1 px-2 text-[11px] font-semibold tabular-nums")}
                 data-active={menu || rate !== 1 || undefined}
-                title={t("Speed and settings")}
+                title={t("Speed")}
               >
                 {!narrow && <Gauge className="h-4 w-4" />}
                 {rate}×
@@ -675,38 +916,6 @@ export function VideoPlayer({
                         </button>
                       ))}
                     </div>
-                    <div className="mt-2 px-1 pb-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
-                      {t("Double click skips")}
-                    </div>
-                    <div className="grid grid-cols-5 gap-1">
-                      {SKIP_STEPS.map((s) => (
-                        <button
-                          key={s}
-                          onClick={() => setVideoSkip(s)}
-                          className={cn(
-                            "rounded-md py-1 font-medium tabular-nums",
-                            skipSecs === s ? cn(dlg.menuRowOpen, dlg.accentText) : cn("text-zinc-300", dlg.menuRow),
-                          )}
-                        >
-                          {s}s
-                        </button>
-                      ))}
-                    </div>
-                    <div className={cn("my-2 border-t", dlg.divider)} />
-                    <button
-                      onClick={() => setVideoAutoHide(!autoHide)}
-                      className={cn("flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-zinc-200", dlg.menuRow)}
-                    >
-                      <span className={cn("grid h-4 w-4 shrink-0 place-items-center", autoHide && dlg.accentText)}>
-                        {autoHide && <Check className="h-4 w-4" />}
-                      </span>
-                      <span>
-                        {t("Hide everything while it plays")}
-                        <span className="block text-[10px] text-zinc-500">
-                          {t("Controls, bars and the strip, after a moment without the mouse moving")}
-                        </span>
-                      </span>
-                    </button>
                   </div>
                 </>,
                 document.body,
@@ -717,16 +926,8 @@ export function VideoPlayer({
                 <Camera className="h-4 w-4" />
               </button>
             )}
-            <button
-              onClick={() => setVideoLoop(!loop)}
-              className={btn}
-              data-active={loop || undefined}
-              title={loop ? t("Repeat: on") : t("Repeat: off")}
-            >
-              <Repeat className="h-4 w-4" />
-            </button>
             {/* full view: the strip under the video goes, the video reaches the bottom */}
-            {canFull && (
+            {canFull && !screen && (
               <button
                 onClick={() => setVideoFull(!full)}
                 className={btn}
@@ -736,12 +937,15 @@ export function VideoPlayer({
                 {full ? <PanelBottomOpen className="h-4 w-4" /> : <PanelBottomClose className="h-4 w-4" />}
               </button>
             )}
-            {canPip && isTauri() && (
-              <button onClick={() => void pip()} className={btn} title={t("Picture in picture — its own window, MiColl stays usable")}>
-                <PictureInPicture2 className="h-4 w-4" />
-              </button>
-            )}
             {extra}
+            <button
+              onClick={toggleScreen}
+              className={btn}
+              data-active={screen || undefined}
+              title={screen ? t("Exit fullscreen (Esc)") : t("Fullscreen (double click in the middle)")}
+            >
+              {screen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+            </button>
           </div>
         </div>
       </div>

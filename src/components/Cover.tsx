@@ -6,6 +6,8 @@ import { usePlayGifs, isGifPath } from "@/lib/playGifs";
 import { useFxIdle } from "@/lib/fx";
 import { useTileOffScreen } from "@/components/TileGate";
 import { cn } from "@/lib/utils";
+import { keepImage } from "@/lib/keepImages";
+import { useEffect } from "react";
 
 /**
  * Cover image using the cached thumbnails. Takes a file path, loads a small cached
@@ -20,6 +22,7 @@ export function Cover({
   size = 512,
   rounded,
   className,
+  keep = false,
 }: {
   path?: string;
   /** Fallback paths if path doesn't load (only images, no videos). */
@@ -29,9 +32,14 @@ export function Cover({
   size?: number;
   rounded?: string;
   className?: string;
+  /** Keep the picture in memory (dashboard covers: no loading again on the way back). */
+  keep?: boolean;
 }) {
   const playGifs = usePlayGifs();
   const thumb = useThumb(path, size);
+  useEffect(() => {
+    if (keep && isTauri() && path && !isVideoPath(path)) keepImage(thumb);
+  }, [keep, thumb, path]);
   // GIFs can't be paused with CSS, so show the still thumbnail when idle or off screen
   const idle = useFxIdle();
   const offScreen = useTileOffScreen();

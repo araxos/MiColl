@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Trash2, Database, HardDrive } from "lucide-react";
+import { Trash2, Database, HardDrive, Layers } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useDialogTheme } from "@/lib/dialogTheme";
 import { useAccent } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-import { useT, useTf } from "@/lib/i18n";
+import { useT, useTf, useTp } from "@/lib/i18n";
 
 /**
  * Asks how to delete a reward: only from MiColl, or also move the files to the
@@ -17,14 +17,18 @@ export function DeleteDialog({
   busy,
   onConfirm,
   onCancel,
+  versions = 0,
 }: {
   title: string;
   busy: boolean;
+  /** Edit versions of its pictures: they go to the Recycle Bin too (a warning). */
+  versions?: number;
   onConfirm: (alsoFiles: boolean, dontAskAgain: boolean) => void;
   onCancel: () => void;
 }) {
   const t = useT();
   const tf = useTf();
+  const tp = useTp();
   const dlg = useDialogTheme();
   const accent = useAccent();
   const [alsoFiles, setAlsoFiles] = useState(false);
@@ -60,6 +64,25 @@ export function DeleteDialog({
             <p className="mt-0.5 text-sm text-zinc-400">{t("Choose what to remove.")}</p>
           </div>
         </div>
+
+        {versions > 0 && (
+          <div
+            className={cn(
+              "mt-4 flex items-start gap-2.5 border border-amber-500/40 bg-amber-500/10 p-3",
+              square ? "rounded-none" : "rounded-lg",
+            )}
+          >
+            <Layers className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+            <div>
+              <div className="text-sm font-medium text-amber-100">
+                {tf("Deleted too: {versions}", { versions: tp("{n} edited versions", versions) })}
+              </div>
+              <div className="text-xs text-amber-200/70">
+                {t("They go to the Recycle Bin, also with “Remove from MiColl only”.")}
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="mt-4 space-y-2">
           <button

@@ -170,6 +170,8 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
   const { backed, refresh } = useLibraryActions();
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [del, setDel] = useState<DeleteRequest | null>(null);
+  // edit versions of the rewards being deleted (they go too, the dialog warns)
+  const [delVersions, setDelVersions] = useState(0);
   const [busy, setBusy] = useState(false);
   // the running import's step, for the loading bar under the review
   const [importProgress, setImportProgress] = useState<{
@@ -760,7 +762,16 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
 
   const requestDelete = async (req: DeleteRequest) => {
     const ask = await api.getSetting("delete_ask");
-    if (ask === "false" && !req.alwaysAsk) {
+    // rewards with edit versions: always ask, the versions go to the Recycle Bin too
+    let versions = 0;
+    if (req.rewardIds?.length) {
+      const counts = await Promise.all(
+        req.rewardIds.map((id) => api.rewardVersionCount(Number(id)).catch(() => ({ all: 0, watermark: 0 }))),
+      );
+      versions = counts.reduce((n, c) => n + c.all, 0);
+    }
+    setDelVersions(versions);
+    if (ask === "false" && !req.alwaysAsk && versions === 0) {
       const mode = await api.getSetting("delete_mode");
       await run(req, mode === "disk");
     } else {
@@ -1306,6 +1317,7 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
         <DeleteDialog
           title={del.title}
           busy={busy}
+          versions={delVersions}
           onConfirm={(alsoFiles, dontAsk) => void run(del, alsoFiles, dontAsk)}
           onCancel={() => setDel(null)}
         />
