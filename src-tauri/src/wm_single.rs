@@ -115,10 +115,10 @@ pub fn text_mask(img: &RgbaImage, others: &[String], load: Load, corners: &[Corn
         tried.extend(if ask {
             each(&seen, |s| match load(&s.0) {
                 Some(o) => watermark::try_templates(&o, &templates),
-                None => Tried { fit: None, reserve: None },
+                None => Tried { fit: None, reserve: None, weak: None },
             })
         } else {
-            seen.iter().map(|_| Tried { fit: None, reserve: None }).collect()
+            seen.iter().map(|_| Tried { fit: None, reserve: None, weak: None }).collect()
         });
         if let Some((hit, _)) = watermark::choose(&sizes, &finds, tried).into_iter().next().flatten() {
             any = true;

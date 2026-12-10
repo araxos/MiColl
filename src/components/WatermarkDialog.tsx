@@ -37,7 +37,7 @@ function clock(sec: number): string {
 }
 
 /** Bar with "a of b" and about how long is left (from the speed so far). */
-function Progress({ p, label }: { p: api.WmProgress | null; label: string }) {
+export function Progress({ p, label }: { p: api.WmProgress | null; label: string }) {
   const t = useT();
   const tf = useTf();
   const dlg = useDialogTheme();

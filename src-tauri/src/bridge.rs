@@ -117,6 +117,11 @@ struct RewardDto {
     /// one (left out when it isn't)
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     extra: bool,
+    /// the subfolder order picked for this reward in the viewer ("first" / "last"), raw
+    /// as saved: the phone compares the names like db::folder_name_key (left out when
+    /// the reward has none of its own)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder_order: Option<Vec<String>>,
 }
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -194,6 +199,10 @@ struct ArtistDto {
     /// the card is hidden on the desktop's dashboard (left out when it isn't)
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     hidden: bool,
+    /// the subfolder order picked for all of the creator's rewards (a reward's own one
+    /// comes first), raw as saved (left out when there's none)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder_order: Option<Vec<String>>,
 }
 #[derive(Serialize, serde::Deserialize, Clone)]
 struct LinkDto {
@@ -425,6 +434,7 @@ fn make_reward(root: &Path, moved: &SdView, dir: &Path, title: &str, recursive: 
         chosen_cover: None,
         own_cover: None,
         extra: false,
+        folder_order: None,
     })
 }
 
@@ -684,6 +694,7 @@ fn scan_dir(root: &Path, moved: &SdView, custom: &CustomView, dir: &Path, gravey
             pinned: false,
             graveyard,
             hidden: false,
+            folder_order: None,
         });
     }
     artists
@@ -1571,6 +1582,16 @@ fn handle(req: tiny_http::Request, sh: &Arc<Shared>) {
                     }
                 }
             }
+            // the subfolder order picked in the viewer, per reward and per creator
+            let orders = { let c = sh.src.db().conn(); folder_orders(&c, view) }.unwrap_or_default();
+            if !orders.rewards.is_empty() || !orders.artists.is_empty() {
+                for a in &mut artists {
+                    a.folder_order = orders.artists.get(&a.name.to_lowercase()).cloned();
+                    for rw in a.platforms.iter_mut().flat_map(|p| &mut p.months).flat_map(|m| &mut m.rewards) {
+                        rw.folder_order = orders.rewards.get(&folder_key(&rw.folder_path)).cloned();
+                    }
+                }
+            }
             json(req, 200, &serde_json::to_value(&artists).unwrap_or_default());
         }
         // a creator's own card image, when it's outside the collection (app data)
@@ -2142,6 +2163,46 @@ fn reward_texts(conn: &rusqlite::Connection, column: &str, moved: &SdView) -> Re
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
         .map_err(map_err)?;
     Ok(rows.flatten().map(|(f, t)| (moved.key(&f), t)).collect())
+}
+
+/// The subfolder orders picked in the viewer (settings folder_order:reward:<id> and
+/// folder_order:artist:<id>), raw as saved: rewards by their folder (path_key), creators
+/// by name (lowercase). Empty lists are like none (as in db::folder_order).
+#[derive(Default)]
+struct FolderOrders {
+    rewards: HashMap<String, Vec<String>>,
+    artists: HashMap<String, Vec<String>>,
+}
+
+fn folder_orders(conn: &rusqlite::Connection, moved: &SdView) -> Result<FolderOrders, String> {
+    let mut out = FolderOrders::default();
+    let saved: Vec<(String, String)> = {
+        let mut stmt = conn
+            .prepare("SELECT key, value FROM settings WHERE key LIKE 'folder_order:%' AND value IS NOT NULL")
+            .map_err(map_err)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(map_err)?;
+        rows.flatten().collect()
+    };
+    for (key, raw) in saved {
+        let Ok(order) = serde_json::from_str::<Vec<String>>(&raw) else { continue };
+        if order.is_empty() {
+            continue;
+        }
+        let one = |sql: &str, id: i64| conn.query_row(sql, [id], |r| r.get::<_, String>(0)).ok();
+        if let Some(id) = key.strip_prefix("folder_order:reward:").and_then(|v| v.parse::<i64>().ok()) {
+            // rowid: the reward's id
+            if let Some(folder) = one("SELECT folder_path FROM rewards WHERE rowid = ?1", id) {
+                out.rewards.insert(moved.key(&folder), order);
+            }
+        } else if let Some(id) = key.strip_prefix("folder_order:artist:").and_then(|v| v.parse::<i64>().ok()) {
+            if let Some(name) = one("SELECT name FROM artists WHERE id = ?1", id) {
+                out.artists.insert(name.to_lowercase(), order);
+            }
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Serialize)]
@@ -4555,6 +4616,73 @@ mod tests {
         assert_eq!(v["notes"][0]["title"], "Hello");
         assert_eq!(v["notes"][0]["text"], "from the PC");
         assert!(v["locked"].as_array().unwrap().is_empty() && v["vault"].is_null() && v["normalClosed"] == false);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The subfolder order picked in the viewer goes along raw, per reward (only its own)
+    /// and per creator; nothing saved (or an empty list) leaves the fields out.
+    #[test]
+    fn folder_order_comes_to_the_phone() {
+        let base = std::env::temp_dir().join(format!("micoll_bridge_forder_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let month = base.join("MiColl/Nora/Patreon/2026/03");
+        let set = month.join("Set");
+        let plain = month.join("Plain");
+        for f in [set.join("Backstage/a.png"), set.join("Photoshoot/b.png"), plain.join("Backstage/c.png")] {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, b"x").unwrap();
+        }
+        let src = TestSource { db: test_db(&base, false), cache: base.join("cache"), versions: base.join("versions"), key: None, arrivals: Arc::default() };
+        let (set_id, nora_id) = {
+            let c = src.db.lock().unwrap();
+            c.execute("INSERT INTO artists (name, kind) VALUES ('Nora', 'artist')", []).unwrap();
+            let nora = c.last_insert_rowid();
+            // the database may spell the folder with backslashes
+            let back = |p: &Path| p.to_string_lossy().replace('/', "\\");
+            c.execute("INSERT INTO rewards (folder_path) VALUES (?1)", [back(&set)]).unwrap();
+            let set_id = c.last_insert_rowid();
+            c.execute("INSERT INTO rewards (folder_path) VALUES (?1)", [back(&plain)]).unwrap();
+            (set_id, nora)
+        };
+        let shared = Arc::new(Shared::new(Box::new(src), "testkey1234".into(), HashSet::new()));
+        let server = serve(0, shared.clone()).unwrap();
+        let k = format!("http://127.0.0.1:{}/k/testkey1234", server.server_addr().to_ip().unwrap().port());
+        let gallery = || -> serde_json::Value { serde_json::from_slice(&get(&format!("{k}/api/gallery"), None).1).unwrap() };
+        let reward = |g: &serde_json::Value, t: &str| {
+            g[0]["platforms"][0]["months"][0]["rewards"].as_array().unwrap().iter().find(|r| r["title"] == t).unwrap().clone()
+        };
+
+        // nothing saved: no fields
+        let g = gallery();
+        assert_eq!(g[0]["name"], "Nora");
+        assert!(g[0].get("folderOrder").is_none());
+        assert!(reward(&g, "Set").get("folderOrder").is_none());
+
+        // one for the reward, one for the creator: raw, as saved
+        {
+            let c = shared.src.db().conn();
+            db::set_setting(&c, &format!("folder_order:reward:{set_id}"), r#"["Photoshoot 📸","Backstage"]"#).unwrap();
+            db::set_setting(&c, &format!("folder_order:artist:{nora_id}"), r#"["Backstage"]"#).unwrap();
+        }
+        let g = gallery();
+        assert_eq!(g[0]["folderOrder"], serde_json::json!(["Backstage"]));
+        assert_eq!(reward(&g, "Set")["folderOrder"], serde_json::json!(["Photoshoot 📸", "Backstage"]));
+        // the other reward has none of its own (the phone falls back to the creator's)
+        assert!(reward(&g, "Plain").get("folderOrder").is_none());
+
+        // empty lists are like none
+        {
+            let c = shared.src.db().conn();
+            db::set_setting(&c, &format!("folder_order:reward:{set_id}"), "[]").unwrap();
+            db::set_setting(&c, &format!("folder_order:artist:{nora_id}"), "[]").unwrap();
+        }
+        let g = gallery();
+        assert!(g[0].get("folderOrder").is_none());
+        assert!(reward(&g, "Set").get("folderOrder").is_none());
+
+        for _ in 0..WORKERS {
+            server.unblock();
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 

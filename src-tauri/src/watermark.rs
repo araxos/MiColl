@@ -682,11 +682,12 @@ pub fn template_sources(finds: &[((u32, u32), Option<&Hit>)]) -> Vec<usize> {
 /// doesn't fit. (Placed, which template).
 pub fn place_best(img: &RgbaImage, templates: &[Template]) -> Option<(Placed, usize)> {
     let (w, h) = img.dimensions();
+    let same = |i: usize| (templates[i].w, templates[i].h) == (w, h);
     let mut order: Vec<usize> = (0..templates.len()).collect();
-    order.sort_by_key(|i| !(templates[*i].w == w && templates[*i].h == h));
+    order.sort_by_key(|i| !same(*i));
     let mut best: Option<(Placed, usize)> = None;
-    for (n, i) in order.into_iter().enumerate() {
-        if n > 0 && best.as_ref().is_some_and(|b| b.0.score >= PLACE_MIN && (templates[b.1].w, templates[b.1].h) == (w, h)) {
+    for (n, i) in order.iter().copied().enumerate() {
+        if n > 0 && best.as_ref().is_some_and(|b| b.0.score >= PLACE_MIN && same(b.1)) {
             break;
         }
         if let Some(p) = place(img, &templates[i], &NEAR) {
@@ -695,8 +696,47 @@ pub fn place_best(img: &RgbaImage, templates: &[Template]) -> Option<(Placed, us
             }
         }
     }
+    // the same size's template fits, but it can be short: when its picture is the only
+    // one of that size, it was made from that picture's own find, and that stops where
+    // the letters cross a bright or busy background (half the line). A template of
+    // another size that fits well too and covers it and more is the whole line.
+    if let Some((b, bi)) = best.as_ref().filter(|(b, bi)| b.score >= PLACE_MIN && same(*bi)) {
+        if let Some(bb) = crate::edit::mask_bbox(&b.mask) {
+            let bw = (bb.2 - bb.0 + 1) as f32;
+            let tol = ((bb.3 - bb.1 + 1) as f32 * 0.3) as u32;
+            let covers = |o: (u32, u32, u32, u32)| {
+                o.0 <= bb.0 + tol && o.2 + tol >= bb.2 && o.1 <= bb.1 + tol && o.3 + tol >= bb.3
+            };
+            let longer = order
+                .iter()
+                .copied()
+                .filter(|i| i != bi && !same(*i))
+                // only ones that are longer for their picture's width (cheap, no search)
+                .filter(|i| {
+                    let t = &templates[*i];
+                    t.mask.width() as f32 / t.w as f32 >= bw / w as f32 * LONGER_BY * 0.9
+                })
+                .filter_map(|i| place(img, &templates[i], &NEAR).map(|p| (p, i)))
+                .filter(|(p, _)| p.score >= LONGER_MIN)
+                .filter(|(p, _)| {
+                    crate::edit::mask_bbox(&p.mask)
+                        .is_some_and(|o| covers(o) && (o.2 - o.0 + 1) as f32 >= bw * LONGER_BY)
+                })
+                .max_by(|a, b| a.0.score.partial_cmp(&b.0.score).unwrap_or(std::cmp::Ordering::Equal));
+            if longer.is_some() {
+                return longer;
+            }
+        }
+    }
     best
 }
+
+/// A template of another size replaces a short one of the picture's own size when it
+/// fits at least this well (a good fit of a template from another picture is ~0.5,
+/// from the picture itself ~0.95) ...
+const LONGER_MIN: f32 = 0.45;
+/// ... and is at least this much longer.
+const LONGER_BY: f32 = 1.15;
 
 /// How far around the expected place (share of the picture) and which sizes are tried.
 pub struct Search {
@@ -995,13 +1035,24 @@ pub struct Tried {
     /// None does, but there's one of this picture's size: its letters right where they
     /// sat (HERE), in case the rest of its size says the watermark is there.
     pub reserve: Option<Hit>,
+    /// None fits, but the best one lies there weakly (WEAK_MIN or better): taken only
+    /// where the other pictures of its size have it right there (see choose).
+    pub weak: Option<Hit>,
 }
+
+/// A template that doesn't fit (busy background over the letters: lace, fur) but lies
+/// at least this well, at the spot where it fits the rest of its size.
+const WEAK_MIN: f32 = 0.15;
 
 /// Try the templates on one picture (one corner).
 pub fn try_templates(img: &RgbaImage, templates: &[Template]) -> Tried {
+    let mut weak = None;
     if let Some((p, _)) = place_best(img, templates) {
         if p.score >= PLACE_MIN {
-            return Tried { fit: hit_from_mask(&p.mask), reserve: None };
+            return Tried { fit: hit_from_mask(&p.mask), reserve: None, weak: None };
+        }
+        if p.score >= WEAK_MIN {
+            weak = hit_from_mask(&p.mask);
         }
     }
     let reserve = templates
@@ -1009,7 +1060,7 @@ pub fn try_templates(img: &RgbaImage, templates: &[Template]) -> Tried {
         .find(|t| (t.w, t.h) == img.dimensions())
         .and_then(|t| place(img, t, &HERE))
         .and_then(|p| hit_from_mask(&p.mask));
-    Tried { fit: None, reserve }
+    Tried { fit: None, reserve, weak }
 }
 
 /// The share of a size's pictures the template has to fit before it's laid onto the
@@ -1022,14 +1073,27 @@ const GROUP_SURE: f32 = 0.75;
 ///   more): the template at its own spot. The watermark is on all of them; on a busy
 ///   background (sequins, grain) it just can't be told apart. Not when the picture's own
 ///   find is something else (it reaches outside the template: another watermark);
+/// - where the best template lies there only weakly (busy background), but at least two
+///   other pictures of its size have it fitted at that very spot (and nearly all of them
+///   do): there;
 /// - else its own find.
 pub fn choose(sizes: &[(u32, u32)], own: &[Option<&Hit>], tried: Vec<Tried>) -> Vec<Option<(Hit, bool)>> {
     let mut count: std::collections::HashMap<(u32, u32), (u32, u32)> = std::collections::HashMap::new();
+    // where the template fits on each size (its boxes)
+    let mut spots: std::collections::HashMap<(u32, u32), Vec<(u32, u32, u32, u32)>> = std::collections::HashMap::new();
     for (i, t) in tried.iter().enumerate() {
         let e = count.entry(sizes[i]).or_default();
         e.0 += 1;
         e.1 += t.fit.is_some() as u32;
+        if let Some(f) = &t.fit {
+            spots.entry(sizes[i]).or_default().push(f.bbox);
+        }
     }
+    // the same spot: every side within a third of the line's height
+    let same_spot = |a: (u32, u32, u32, u32), b: (u32, u32, u32, u32)| {
+        let tol = (b.3 - b.1 + 1) as f32 * 0.35;
+        [(a.0, b.0), (a.1, b.1), (a.2, b.2), (a.3, b.3)].iter().all(|(x, y)| (*x as f32 - *y as f32).abs() <= tol)
+    };
     let inside = |a: (u32, u32, u32, u32), b: (u32, u32, u32, u32)| {
         let tol = ((b.3 - b.1 + 1) as f32 * 0.3) as u32;
         a.0 + tol >= b.0 && a.2 <= b.2 + tol && a.1 + tol >= b.1 && a.3 <= b.3 + tol
@@ -1046,6 +1110,16 @@ pub fn choose(sizes: &[(u32, u32)], own: &[Option<&Hit>], tried: Vec<Tried>) -> 
                 let sure = n >= 4 && fits as f32 >= n as f32 * GROUP_SURE;
                 if sure && own[i].map_or(true, |o| inside(o.bbox, r.bbox)) {
                     return Some((r, true));
+                }
+            }
+            if let Some(wk) = t.weak {
+                let (n, fits) = count[&sizes[i]];
+                let others = spots.get(&sizes[i]).map(|v| v.as_slice()).unwrap_or(&[]);
+                let agreed = fits >= 2
+                    && fits as f32 >= (n - 1) as f32 * GROUP_SURE
+                    && others.iter().all(|s| same_spot(wk.bbox, *s));
+                if agreed && own[i].map_or(true, |o| inside(o.bbox, wk.bbox)) {
+                    return Some((wk, true));
                 }
             }
             own[i].map(|o| (o.clone(), false))
@@ -1467,6 +1541,30 @@ mod tests {
         }
     }
 
+    /// A weak lie (busy background) counts only at the spot the others of its size have
+    /// it, and only with at least two of them sure.
+    #[test]
+    fn a_weak_lie_counts_where_the_others_of_its_size_have_it() {
+        let hit = |x0: u32, x1: u32| {
+            let region = Rect { x: x0, y: 100, w: x1 - x0 + 1, h: 20 };
+            let mut mask = GrayImage::new(region.w, region.h);
+            mask.put_pixel(0, 0, Luma([255]));
+            Hit { region, mask, bbox: (x0, 100, x1, 119), contrast: 1.0 }
+        };
+        let fit = |x0: u32| Tried { fit: Some(hit(x0, x0 + 200)), reserve: None, weak: None };
+        let weak = |x0: u32| Tried { fit: None, reserve: None, weak: Some(hit(x0, x0 + 200)) };
+        let size = (400, 200);
+        // two fit there, the third lies weakly at the same spot (a few px off): taken
+        let got = choose(&[size; 3], &[None, None, None], vec![fit(100), fit(102), weak(104)]);
+        assert_eq!(got[2].as_ref().map(|(h, g)| (h.bbox.0, *g)), Some((104, true)));
+        // somewhere else: not
+        let got = choose(&[size; 3], &[None, None, None], vec![fit(100), fit(100), weak(160)]);
+        assert!(got[2].is_none());
+        // only one sure one beside it: not
+        let got = choose(&[size; 2], &[None, None], vec![fit(100), weak(100)]);
+        assert!(got[1].is_none());
+    }
+
     #[test]
     fn a_template_that_fits_nearly_all_of_a_size_goes_onto_the_rest() {
         let hit = |x0: u32, x1: u32| {
@@ -1475,8 +1573,8 @@ mod tests {
             mask.put_pixel(0, 0, Luma([255]));
             Hit { region, mask, bbox: (x0, 100, x1, 119), contrast: 1.0 }
         };
-        let fit = || Tried { fit: Some(hit(100, 300)), reserve: None };
-        let unsure = || Tried { fit: None, reserve: Some(hit(100, 300)) };
+        let fit = || Tried { fit: Some(hit(100, 300)), reserve: None, weak: None };
+        let unsure = || Tried { fit: None, reserve: Some(hit(100, 300)), weak: None };
         let size = (400, 200);
         // 10 fit, 1 doesn't (no own find), 1 doesn't (its own find is part of the line),
         // 1 doesn't (its own find is another, wider text)

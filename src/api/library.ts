@@ -3075,6 +3075,40 @@ export async function wmUndo(job: number): Promise<number> {
   return invoke<number>("wm_undo", { job });
 }
 
+/* ---- Tools ▸ Upscale all pictures ---- */
+
+export interface UpscaleInfo {
+  /** Pictures that get upscaled. */
+  pictures: number;
+  /** Files left out (videos, GIFs, other files). */
+  skipped: number;
+}
+
+export async function upscaleRewardInfo(rewardId: number): Promise<UpscaleInfo> {
+  return invoke<UpscaleInfo>("upscale_reward_info", { rewardId });
+}
+
+/**
+ * Upscale every picture of a reward by factor (2-4), each from what it shows now, saved
+ * as a version and switched on. Progress: "upscale-progress" { job, done, total }.
+ */
+export async function upscaleReward(
+  rewardId: number,
+  factor: number,
+  job: number,
+): Promise<{ done: number; failed: string[]; stopped: boolean }> {
+  return invoke("upscale_reward", { rewardId, factor, job });
+}
+
+export async function upscaleStop(): Promise<void> {
+  await invoke("upscale_stop");
+}
+
+/** Every picture of the job shows what it showed before again. */
+export async function upscaleUndo(job: number): Promise<number> {
+  return invoke<number>("upscale_undo", { job });
+}
+
 export async function wmStop(): Promise<void> {
   await invoke("wm_stop");
 }

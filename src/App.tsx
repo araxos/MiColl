@@ -17,6 +17,7 @@ import { SideBar } from "@/components/SideBar";
 import { CommandPalette } from "@/components/CommandPalette";
 import { DuplicatesPanel } from "@/components/DuplicatesPanel";
 import { WatermarkHost } from "@/components/WatermarkDialog";
+import { UpscaleHost } from "@/components/UpscaleDialog";
 import { DUPLICATES_EVENT, type DuplicateScope } from "@/lib/duplicates";
 import { StartPage } from "@/pages/StartPage";
 import { WishlistPage } from "@/pages/WishlistPage";
@@ -371,6 +372,7 @@ export default function App() {
             )}
             {/* the watermark remover, opened with an event (reward menu, editor) */}
             <WatermarkHost />
+            <UpscaleHost />
             {/* the coins' light and the message when one is reached */}
             <CoinDefs />
             <CoinNotice active={booted && !locked} />

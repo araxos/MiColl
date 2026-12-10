@@ -376,16 +376,27 @@ impl Corners {
 
     /// What comes off a picture: right there on its own size, else where its letters fit.
     pub fn try_on(&self, img: &RgbaImage, b: Option<&Band>) -> Tried {
+        self.try_on_with(img, b, &[])
+    }
+
+    /// try_on, and on a size none of them share also the templates of the pictures' own
+    /// finds (extra): the shared text's size can be far off there (the text grows with the
+    /// short side, portraits and landscapes differ), a find on a picture of that shape fits.
+    pub fn try_on_with(&self, img: &RgbaImage, b: Option<&Band>, extra: &[Template]) -> Tried {
         match self.shared.iter().find(|s| s.size == img.dimensions()) {
             Some(s) => {
                 let there = b.and_then(|b| s.agrees(b)).is_some_and(|v| v >= THERE);
                 if there {
-                    Tried { fit: s.hit(), reserve: None }
+                    Tried { fit: s.hit(), reserve: None, weak: None }
                 } else {
-                    Tried { fit: None, reserve: s.hit() }
+                    Tried { fit: None, reserve: s.hit(), weak: None }
                 }
             }
-            None => watermark::try_templates(img, &self.templates),
+            None if extra.is_empty() => watermark::try_templates(img, &self.templates),
+            None => {
+                let all: Vec<Template> = self.templates.iter().chain(extra).cloned().collect();
+                watermark::try_templates(img, &all)
+            }
         }
     }
 

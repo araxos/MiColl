@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ImageViewer } from "@/components/ImageViewer";
 import { WatermarkHost } from "@/components/WatermarkDialog";
+import { UpscaleHost } from "@/components/UpscaleDialog";
 import { takePopoutPayload } from "@/lib/popout";
 import { useT } from "@/lib/i18n";
 
@@ -33,6 +34,7 @@ export function PopoutViewer({ id }: { id: string }) {
       />
       {/* the editor's watermark button works here too */}
       <WatermarkHost />
+      <UpscaleHost />
     </>
   );
 }

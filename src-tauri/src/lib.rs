@@ -9779,11 +9779,16 @@ fn wm_find_text(
         .iter()
         .enumerate()
         .map(|(ci, corner)| {
-            if common[ci].is_some() {
-                return Vec::new();
-            }
-            let list: Vec<((u32, u32), Option<&watermark::Hit>)> =
-                finds.iter().enumerate().map(|(pi, f)| (sizes[pi], f[ci].as_ref())).collect();
+            // a size the shared text knows needs none (the shared text is surer there);
+            // the other sizes still get theirs: the shared text can be far off on them
+            let list: Vec<((u32, u32), Option<&watermark::Hit>)> = finds
+                .iter()
+                .enumerate()
+                .map(|(pi, f)| {
+                    let known = common[ci].as_ref().is_some_and(|c| c.knows(sizes[pi]));
+                    (sizes[pi], if known { None } else { f[ci].as_ref() })
+                })
+                .collect();
             // their edges are taken from those pictures, so they're loaded again
             watermark::template_sources(&list)
                 .into_iter()
@@ -9845,11 +9850,11 @@ fn wm_find_text(
                 Some(img) => match &common[ci] {
                     Some(c) => {
                         let top = wm_shared::is_top(corners[ci]);
-                        c.try_on(img, bands[pi].iter().find(|b| b.is_top() == top))
+                        c.try_on_with(img, bands[pi].iter().find(|b| b.is_top() == top), &templates[ci])
                     }
                     None => watermark::try_templates(img, &templates[ci]),
                 },
-                None => watermark::Tried { fit: None, reserve: None },
+                None => watermark::Tried { fit: None, reserve: None, weak: None },
             });
         }
     }
@@ -10213,6 +10218,204 @@ fn wm_close(job: u64) {
     if let Ok(mut jobs) = wm_jobs().lock() {
         jobs.remove(&job);
     }
+}
+
+/* ---- Tools ▸ Upscale: every picture of a reward, each as a version ----------- */
+
+/// The label of what the bulk upscale makes (after the label of what it was made from).
+const UPSCALE_LABEL: &str = "Upscaled";
+/// Nothing gets longer than this (like the editor's resize).
+const UPSCALE_MAX_SIDE: u32 = 16_000;
+
+/// One picture to upscale: (image id, original, the file it shows now, its active version
+/// and that one's label).
+type UpSource = (i64, String, String, Option<i64>, Option<String>);
+
+/// The pictures of a reward that can be upscaled (videos, GIFs, other files left out),
+/// each from what it shows now. Also how many were left out.
+fn upscale_pictures(conn: &rusqlite::Connection, reward_id: i64) -> Result<(Vec<UpSource>, u32), String> {
+    let (pics, skipped, _) = wm_pictures_of(conn, reward_id, true)?;
+    let mut out = Vec::new();
+    for (id, orig, _, active) in pics {
+        let (versions, _) = db::list_image_versions(conn, &orig).map_err(map_err)?;
+        let shown = active.and_then(|a| versions.iter().find(|v| v.id == a && !v.file_path.is_empty()));
+        let (path, label) = match shown {
+            Some(v) => (v.file_path.clone(), v.label.clone()),
+            None => (orig.clone(), None),
+        };
+        out.push((id, orig, path, active, label));
+    }
+    Ok((out, skipped))
+}
+
+/// The size a picture gets: factor times, the long side at most UPSCALE_MAX_SIDE.
+fn upscale_target(w: u32, h: u32, factor: u32) -> (u32, u32) {
+    let f = (factor as f64).min(UPSCALE_MAX_SIDE as f64 / w.max(h).max(1) as f64);
+    (((w as f64 * f).round() as u32).max(1), ((h as f64 * f).round() as u32).max(1))
+}
+
+/// The tools a version label can be made of (VERSION_TOOLS in versionLabel.ts).
+const VERSION_TOOLS: &[&str] =
+    &["Erased", "Watermark removed", "Cut out", "Cropped", "Rotated", "Flipped", "Resized", "Upscaled", "Expanded", "Adjusted"];
+
+/// A bulk upscale's label: what it was made from, then "Upscaled". A label that isn't
+/// made of tools (a file's name) isn't carried on.
+fn upscale_label(from: Option<&str>) -> String {
+    let tools = |l: &str| l.split(" · ").all(|p| VERSION_TOOLS.contains(&p));
+    match from.map(str::trim).filter(|l| !l.is_empty() && tools(l)) {
+        Some(l) if l.split(" · ").any(|p| p == UPSCALE_LABEL) => l.to_string(),
+        Some(l) => format!("{l} · {UPSCALE_LABEL}"),
+        None => UPSCALE_LABEL.to_string(),
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpscaleInfo {
+    /// Pictures that get upscaled.
+    pictures: u32,
+    /// Files left out (videos, GIFs, other files).
+    skipped: u32,
+}
+
+/// How many pictures of a reward the bulk upscale would do.
+#[tauri::command]
+fn upscale_reward_info(db: State<Db>, reward_id: i64) -> Result<UpscaleInfo, String> {
+    let (pics, skipped) = upscale_pictures(&db.conn(), reward_id)?;
+    Ok(UpscaleInfo { pictures: pics.len() as u32, skipped })
+}
+
+static UPSCALE_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What a bulk upscale changed, per job: (original, what it showed before).
+fn upscale_jobs() -> &'static std::sync::Mutex<std::collections::HashMap<u64, Vec<(String, Option<i64>)>>> {
+    static JOBS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, Vec<(String, Option<i64>)>>>> =
+        std::sync::OnceLock::new();
+    JOBS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpscaleDone {
+    done: u32,
+    failed: Vec<String>,
+    stopped: bool,
+}
+
+/// Upscale every picture of a reward by factor (2-4) with the AI upscaler, from what it
+/// shows now; each is saved as a version (the original stays) and switched on.
+/// Progress: "upscale-progress" { job, done, total }. Stop ends it after the picture it's
+/// on; what's done stays done (upscale_undo switches them back).
+#[tauri::command]
+async fn upscale_reward(
+    app: AppHandle,
+    db: State<'_, Db>,
+    dek: State<'_, DekState>,
+    reward_id: i64,
+    factor: u32,
+    job: u64,
+) -> Result<UpscaleDone, String> {
+    let _work = busy::hold("upscaling");
+    if !(2..=4).contains(&factor) {
+        return Err("Pick 2×, 3× or 4×.".into());
+    }
+    let key = session_key(&dek);
+    let data = app_data(&app)?;
+    if !ai::model_ready(&data, ai::Model::Esrgan) {
+        return Err("The AI upscaler isn't downloaded yet.".into());
+    }
+    let dir = data.join("versions");
+    std::fs::create_dir_all(&dir).map_err(map_err)?;
+    let (pics, _) = upscale_pictures(&db.conn(), reward_id)?;
+    UPSCALE_STOP.store(false, std::sync::atomic::Ordering::Relaxed);
+    let total = pics.len();
+    let progress = |done: usize| {
+        busy::progress("upscale-progress", done as u64, total as u64);
+        let _ = app.emit("upscale-progress", serde_json::json!({ "job": job, "done": done, "total": total }));
+    };
+    let mut out = UpscaleDone { done: 0, failed: Vec::new(), stopped: false };
+    let mut changed: Vec<(String, Option<i64>)> = Vec::new();
+    for (n, (_, orig, shown, before, from_label)) in pics.into_iter().enumerate() {
+        if UPSCALE_STOP.load(std::sync::atomic::Ordering::Relaxed) {
+            out.stopped = true;
+            break;
+        }
+        progress(n);
+        let name = std::path::Path::new(&orig).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let data2 = data.clone();
+        let made = tauri::async_runtime::spawn_blocking(move || -> Result<(Vec<u8>, &'static str), String> {
+            let (img, jpeg) = wm_load(&shown, key)?;
+            let (w, h) = img.dimensions();
+            let (tw, th) = upscale_target(w, h, factor);
+            if (tw, th) == (w, h) {
+                return Err("already as big as it can get".into());
+            }
+            let up = ai::upscale(&data2, &img, tw, th)?;
+            encode_version(up, jpeg)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        let (bytes, ext) = match made {
+            Ok(x) => x,
+            Err(e) => {
+                out.failed.push(format!("{name}: {e}"));
+                continue;
+            }
+        };
+        // a version of the original, switched on (like the watermark tool's)
+        let saved: Result<(), String> = (|| {
+            let conn = db.conn();
+            let label = upscale_label(from_label.as_deref());
+            let vid = db::add_image_version(&conn, &orig, "", Some(&label)).map_err(map_err)?;
+            let dest = dir.join(format!("{vid}.{ext}"));
+            let to_write = match key {
+                Some(k) => crypto::Dek::from_bytes(k).encrypt_bytes(&bytes),
+                None => bytes,
+            };
+            if let Err(e) = crypto::atomic_write(&dest, &to_write) {
+                let _ = conn.execute("DELETE FROM image_versions WHERE id = ?1", rusqlite::params![vid]);
+                return Err(e);
+            }
+            conn.execute(
+                "UPDATE image_versions SET file_path = ?2 WHERE id = ?1",
+                rusqlite::params![vid, dest.to_string_lossy().to_string()],
+            )
+            .map_err(map_err)?;
+            db::set_active_version(&conn, &orig, Some(vid)).map_err(map_err)?;
+            Ok(())
+        })();
+        match saved {
+            Ok(()) => {
+                out.done += 1;
+                changed.push((orig, before));
+            }
+            Err(e) => out.failed.push(format!("{name}: {e}")),
+        }
+    }
+    progress(total);
+    if let Ok(mut jobs) = upscale_jobs().lock() {
+        jobs.insert(job, changed);
+    }
+    achievements::count_db(&db, achievements::key::UPSCALED, out.done as i64);
+    Ok(out)
+}
+
+/// Stop the running bulk upscale (after the picture it's on).
+#[tauri::command]
+fn upscale_stop() {
+    UPSCALE_STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Undo a bulk upscale: every picture shows what it showed before again (the made
+/// versions stay in its version list). Returns how many.
+#[tauri::command]
+fn upscale_undo(db: State<Db>, job: u64) -> Result<u32, String> {
+    let list = upscale_jobs().lock().map_err(map_err)?.remove(&job).ok_or("This upscale is gone.")?;
+    let conn = db.conn();
+    for (orig, before) in &list {
+        db::set_active_version(&conn, orig, *before).map_err(map_err)?;
+    }
+    Ok(list.len() as u32)
 }
 
 /* ---- the editor's watermark tool (one picture, wm_single.rs) ---------------- */
@@ -14718,6 +14921,10 @@ pub fn run() {
             wm_undo,
             wm_stop,
             wm_close,
+            upscale_reward_info,
+            upscale_reward,
+            upscale_stop,
+            upscale_undo,
             wm_reward_of,
             wm_pictures,
             wm_mark_auto,
@@ -14753,6 +14960,94 @@ pub fn run() {
 }
 
 /* ---- integration test against the real sample data ------------------- */
+
+#[cfg(test)]
+mod upscale_tests {
+    use super::{upscale_label, upscale_pictures, upscale_target};
+
+    #[test]
+    fn the_size_grows_by_the_factor_up_to_the_limit() {
+        assert_eq!(upscale_target(1000, 500, 2), (2000, 1000));
+        assert_eq!(upscale_target(1000, 500, 4), (4000, 2000));
+        // the long side stops at 16000, the other keeps the shape
+        assert_eq!(upscale_target(6000, 3000, 4), (16000, 8000));
+        // already that big: stays
+        assert_eq!(upscale_target(16000, 9000, 2), (16000, 9000));
+    }
+
+    #[test]
+    fn the_label_says_what_it_was_made_from() {
+        assert_eq!(upscale_label(None), "Upscaled");
+        assert_eq!(upscale_label(Some("  ")), "Upscaled");
+        assert_eq!(upscale_label(Some("Watermark removed")), "Watermark removed · Upscaled");
+        // upscaled again: said once
+        assert_eq!(upscale_label(Some("Watermark removed · Upscaled")), "Watermark removed · Upscaled");
+        // a file's name as the label: not carried on
+        assert_eq!(upscale_label(Some("02 nowm")), "Upscaled");
+    }
+
+    /// Pictures only (no videos, GIFs, other files), each from the version it shows.
+    #[test]
+    fn it_takes_the_pictures_as_they_are_shown() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO artists(id, name) VALUES(1, 'Nora');
+             INSERT INTO periods(id, artist_id, platform, year, month, span, label, folder_path) VALUES(1, 1, 'P', 2026, 3, 1, 'm', 'C:/m');
+             INSERT INTO rewards(id, period_id, title, folder_path) VALUES(7, 1, 'R', 'C:/r');",
+        )
+        .unwrap();
+        for (i, f) in ["C:/r/a.jpg", "C:/r/b.png", "C:/r/c.mp4", "C:/r/d.gif", "C:/r/e.zip"].iter().enumerate() {
+            conn.execute("INSERT INTO images(reward_id, file_path, sort) VALUES(7, ?1, ?2)", rusqlite::params![f, i as i64]).unwrap();
+        }
+        let vid = crate::db::add_image_version(&conn, "C:/r/a.jpg", "C:/v/1.jpg", Some("Watermark removed")).unwrap();
+        crate::db::set_active_version(&conn, "C:/r/a.jpg", Some(vid)).unwrap();
+        let (pics, skipped) = upscale_pictures(&conn, 7).unwrap();
+        assert_eq!(skipped, 3);
+        let got: Vec<(&str, &str, Option<i64>, Option<&str>)> =
+            pics.iter().map(|p| (p.1.as_str(), p.2.as_str(), p.3, p.4.as_deref())).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("C:/r/a.jpg", "C:/v/1.jpg", Some(vid), Some("Watermark removed")),
+                ("C:/r/b.png", "C:/r/b.png", None, None),
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod wm_app_probe {
+    /// Mode A like the window does it: WM_APP = folder with orig/, WM_APPDATA = app data
+    /// (LaMa), WM_CORNERS = "br" etc. Writes out/after_<name>.png (bottom strip).
+    #[test]
+    #[ignore]
+    fn wm_app_flow() {
+        let Ok(dir) = std::env::var("WM_APP") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let ad = std::path::PathBuf::from(std::env::var("WM_APPDATA").unwrap());
+        let corners: Vec<crate::watermark::Corner> = std::env::var("WM_CORNERS").unwrap_or("br".into()).split(',').filter_map(crate::watermark::Corner::from_id).collect();
+        let mut names: Vec<String> = std::fs::read_dir(dir.join("orig")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        let pics: Vec<super::WmSource> = names.iter().enumerate().map(|(i, n)| {
+            let p = dir.join("orig").join(n).to_string_lossy().into_owned();
+            (i as i64, p.clone(), p, None)
+        }).collect();
+        let (images, from) = super::wm_find_text(&pics, &corners, None, &|| false, &|_, _, _| {}).unwrap();
+        eprintln!("templates from {from:?}");
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        for (n, im) in names.iter().zip(&images) {
+            let boxes: Vec<_> = im.own.iter().map(|h| h.bbox).collect();
+            eprintln!("{n}: guessed {} boxes {:?}", im.guessed, boxes);
+            if im.own.is_empty() { continue; }
+            let (bytes, _) = super::wm_clean_file(&ad, im, None, &|| false).unwrap();
+            let out = image::load_from_memory(&bytes).unwrap().to_rgba8();
+            let (w, h) = out.dimensions();
+            let (cx, cy) = (w.saturating_sub(1400), h.saturating_sub(200));
+            image::imageops::crop_imm(&out, cx, cy, w - cx, h - cy).to_image().save(dir.join("out").join(format!("app_{n}.png"))).unwrap();
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

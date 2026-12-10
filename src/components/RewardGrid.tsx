@@ -5,7 +5,8 @@ import { AnimatePresence } from "framer-motion";
 import { CheckSquare, Pencil, Trash2, X, FolderOpen, RotateCcw, RefreshCw, CopyCheck, MousePointerSquareDashed, Share2, FolderInput, FolderPlus, MonitorPlay, FileQuestion, HardDrive, DatabaseBackup, Users, Unlink, ExternalLink, Info, Layers, StickyNote, Tag, Sparkles, Puzzle, ImagePlus, MessageSquareText } from "lucide-react";
 import { openDuplicates } from "@/lib/duplicates";
 import { openWatermark } from "@/lib/watermark";
-import { Stamp, ImageMinus, Wrench } from "lucide-react";
+import { openUpscale } from "@/lib/upscale";
+import { Stamp, ImageMinus, Wrench, ZoomIn } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { RewardSlot } from "@/components/RewardSlot";
 import { ImageViewer, type CoverTargets, type ViewerItem } from "@/components/ImageViewer";
@@ -1090,6 +1091,12 @@ export function RewardGrid({
                   label: t("Remove watermark"),
                   icon: <Stamp className="h-4 w-4" />,
                   onClick: () => openWatermark({ rewardId: Number(r.id), label: r.title }),
+                },
+                // every picture made bigger with the AI upscaler, each a version (UpscaleDialog)
+                {
+                  label: t("Upscale all pictures"),
+                  icon: <ZoomIn className="h-4 w-4" />,
+                  onClick: () => openUpscale({ rewardId: Number(r.id), label: r.title }),
                 },
                 // a folder of edited pictures: each one a version of the picture its name has in it
                 {
