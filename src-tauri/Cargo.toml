@@ -53,6 +53,7 @@ argon2 = "0.5"
 rand = "0.8"
 zeroize = { version = "1", features = ["derive"] }
 urlencoding = "2"
+url = "2"
 # Fast PC→phone "Share": tiny LAN HTTP server + QR code (rendered to SVG).
 tiny_http = "0.12"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }

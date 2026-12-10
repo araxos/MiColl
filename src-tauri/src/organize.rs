@@ -82,24 +82,64 @@ pub fn clear_left_over(dir: &Path) -> bool {
     !dir.exists()
 }
 
-/// Replace characters that aren't allowed in Windows paths.
+/// The longest name a folder or file gets (chars): Windows paths stay short enough.
+pub const NAME_MAX: usize = 150;
+
+/// Device names Windows keeps for itself, also with an ending ("nul.txt").
+const RESERVED: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1",
+    "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+fn is_reserved(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or("").trim_end();
+    RESERVED.iter().any(|r| r.eq_ignore_ascii_case(base))
+}
+
+/// A safe name for a folder or file made from any text (a title, a platform, a name
+/// from a template, an import or the phone): the characters Windows doesn't allow and
+/// control characters become "_", dots and spaces at the ends go (so "." and ".." can't
+/// point out of the folder), a device name (CON, nul.txt …) gets "_" in front, an empty
+/// one becomes "_", and it's at most NAME_MAX long. Joined to a folder it's always
+/// right in that folder (see child).
 pub fn sanitize(s: &str) -> String {
     let cleaned: String = s
         .chars()
-        .map(|c| {
-            if "<>:\"/\\|?*".contains(c) || (c as u32) < 32 {
-                '_'
-            } else {
-                c
-            }
-        })
+        .map(|c| if "<>:\"/\\|?*".contains(c) || (c as u32) < 32 { '_' } else { c })
         .collect();
-    let trimmed = cleaned.trim_matches(|c| c == ' ' || c == '.').to_string();
-    if trimmed.is_empty() {
-        "_".to_string()
-    } else {
-        trimmed
+    let trim = |t: &str| t.trim_matches(|c: char| c == ' ' || c == '.').to_string();
+    let mut out = trim(&cleaned);
+    if out.chars().count() > NAME_MAX {
+        out = trim(&out.chars().take(NAME_MAX).collect::<String>());
     }
+    if out.is_empty() {
+        return "_".to_string();
+    }
+    if is_reserved(&out) {
+        out.insert(0, '_');
+    }
+    out
+}
+
+/// True when a name read from somewhere (a path part from the phone) is already a plain
+/// name: nothing sanitize would change but its length. No "..", no "a:b" (a hidden
+/// stream), no device name.
+pub fn is_plain_name(s: &str) -> bool {
+    !s.is_empty()
+        && !s.chars().any(|c| "<>:\"/\\|?*".contains(c) || (c as u32) < 32)
+        && !s.ends_with(['.', ' '])
+        && !s.starts_with(' ')
+        && s != "."
+        && !is_reserved(s)
+}
+
+/// parent/name with name made safe (sanitize), checked to be right in parent.
+pub fn child(parent: &Path, name: &str) -> Result<PathBuf, String> {
+    let joined = parent.join(sanitize(name));
+    if joined.parent() != Some(parent) {
+        return Err(format!("“{name}” isn't a folder name that fits in {}", parent.display()));
+    }
+    Ok(joined)
 }
 
 /// Lowercase, normalized key for a path. Windows is case-insensitive ("misc" and
@@ -499,6 +539,52 @@ pub fn organize_collection(
 
 #[cfg(test)]
 mod tests {
+    /// Any text becomes a name right in its folder: no "." / "..", no device names,
+    /// never empty, not too long.
+    #[test]
+    fn names_stay_in_their_folder() {
+        let parent = std::path::Path::new("C:/lib/Nora/Patreon");
+        for (raw, want) in [
+            ("..", "_"),
+            (".", "_"),
+            (" .. ", "_"),
+            ("", "_"),
+            ("   ", "_"),
+            ("a/../b", "a_.._b"),
+            ("CON", "_CON"),
+            ("nul.txt", "_nul.txt"),
+            ("Com1", "_Com1"),
+            ("name.", "name"),
+            ("Behind the scenes", "Behind the scenes"),
+            ("back\\slash", "back_slash"),
+            ("tab\there", "tab_here"),
+            ("x:y", "x_y"),
+        ] {
+            assert_eq!(sanitize(raw), want, "{raw:?}");
+            let c = child(parent, raw).unwrap();
+            assert_eq!(c.parent(), Some(parent), "{raw:?}");
+        }
+        // a control character
+        assert_eq!(sanitize("a\u{7}b"), "a_b");
+        // not a device name: only the part before the first dot counts
+        assert_eq!(sanitize("console"), "console");
+        assert_eq!(sanitize("Backstage.CON"), "Backstage.CON");
+        // long names are cut (and lose a dot or space the cut leaves at the end)
+        let long = "x".repeat(400);
+        assert_eq!(sanitize(&long).chars().count(), NAME_MAX);
+        assert!(!sanitize(&format!("{} .y", "a".repeat(NAME_MAX - 1))).ends_with([' ', '.']));
+    }
+
+    #[test]
+    fn plain_names_from_the_phone() {
+        for ok in ["Photoshoot", "a.jpg", "pic (2).png", "Backstage 📸"] {
+            assert!(is_plain_name(ok), "{ok}");
+        }
+        for bad in ["", ".", "..", "a.jpg:x", "nul.txt", "CON", "name.", "name ", " x", "a/b", "a\\b", "a\u{1}b"] {
+            assert!(!is_plain_name(bad), "{bad:?}");
+        }
+    }
+
     use super::*;
     use crate::{db, indexer};
 

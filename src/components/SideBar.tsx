@@ -16,7 +16,7 @@ import {
   useSidebarText,
 } from "@/lib/sidebar";
 import { setWishlistButton, useWishlistButton } from "@/lib/wishlistButton";
-import { setAchievementsOn, useAchievementsOn } from "@/lib/achievements";
+import { setAchievementsOn, useAchievementsOn, useFreshCoins } from "@/lib/achievements";
 import { setGraveyardButton, setGraveyardMode, useGraveyardButton, useGraveyardMode } from "@/lib/graveyard";
 import { GraveyardIcon } from "@/lib/graveyardIcon";
 import { useSafeMode } from "@/lib/safeMode";
@@ -213,6 +213,8 @@ function PageList({ onPick }: { onPick?: () => void }) {
   const showWallpapers = useDockWallpapers();
   const showNotes = useDockNotes();
   const showAchievements = useAchievementsOn();
+  // coins not looked at yet: a dot on the trophy
+  const freshCoins = useFreshCoins();
   const showWishlist = useWishlistButton() && !safe;
   const showGraveyard = useGraveyardButton() && !safe;
   const graveyardMode = useGraveyardMode();
@@ -282,7 +284,14 @@ function PageList({ onPick }: { onPick?: () => void }) {
           }}
           className="side-item relative flex h-9 w-full shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap rounded-lg px-2 text-left text-sm font-medium"
         >
-          <Icon className="h-[18px] w-[18px] shrink-0" />
+          <span className="relative shrink-0">
+            <Icon className="h-[18px] w-[18px]" />
+            {path === "/achievements" && freshCoins > 0 && (
+              <span title={t("New coins")} className="conn-dot-hit" style={{ top: -6, right: -7 }}>
+                <span className="conn-dot" />
+              </span>
+            )}
+          </span>
           <span className="side-label">{title}</span>
         </button>
       ))}

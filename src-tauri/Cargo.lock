@@ -2611,6 +2611,7 @@ dependencies = [
  "trash",
  "unrar",
  "ureq 2.12.1",
+ "url",
  "urlencoding",
  "walkdir",
  "windows 0.61.3",

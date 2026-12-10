@@ -221,7 +221,17 @@ pub struct TemplatePreview {
 /// Parse a template (plain JSON or signed, see signing.rs).
 /// verified flags only count with a valid signature. A plain file imports as
 /// unverified. A file that claims to be signed but fails the check is rejected.
+/// The biggest template that's read (the covers inside make it big, not the text).
+pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
+/// A cover inside a template may be at most this many pixels (read from its header
+/// before anything is decoded) and this long on a side.
+const COVER_MAX_PIXELS: u64 = 40_000_000;
+const COVER_MAX_SIDE: u32 = 12_000;
+
 pub fn parse(json: &str) -> Result<TemplateFile, String> {
+    if json.len() as u64 > MAX_BYTES {
+        return Err(format!("This template is too big (over {} MB).", MAX_BYTES / (1024 * 1024)));
+    }
     parse_with_keys(json, crate::signing::OFFICIAL_KEYS)
 }
 
@@ -513,7 +523,18 @@ fn decode_cover(data_url: &str) -> Option<(Vec<u8>, &'static str)> {
         "png"
     };
     let payload = data_url.split(";base64,").nth(1).unwrap_or(data_url);
-    STANDARD.decode(payload.trim()).ok().map(|b| (b, ext))
+    let bytes = STANDARD.decode(payload.trim()).ok()?;
+    // only a real picture of a sane size: its header says how big it is, before anything
+    // is decoded (a tiny file can claim a huge picture)
+    let (w, h) = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    if w == 0 || h == 0 || w > COVER_MAX_SIDE || h > COVER_MAX_SIDE || w as u64 * h as u64 > COVER_MAX_PIXELS {
+        return None;
+    }
+    Some((bytes, ext))
 }
 
 /// Template key: the label, else the artist name.
@@ -667,7 +688,8 @@ fn apply_inner(
 
     merge_links(conn, artist_id, t)?;
 
-    let artist_base = base.map(|b| b.join(crate::sanitize_name(name)));
+    // every name from the template is made safe and checked to stay in its folder
+    let artist_base = base.and_then(|b| crate::organize::child(b, name).ok());
 
     for plat in &t.platforms {
         let platform = plat.name.trim();
@@ -711,8 +733,7 @@ fn apply_inner(
             }
 
             // this period's folder on disk (if creating folders)
-            let period_dir = artist_base.as_ref().map(|ab| {
-                let mut p = ab.join(crate::sanitize_name(platform));
+            let period_dir = artist_base.as_ref().and_then(|ab| crate::organize::child(ab, platform).ok()).map(|mut p| {
                 if let Some(y) = year {
                     let named = |m: i64| {
                         let name = db::custom_name(conn, artist_id, Some(platform), y, m).ok().flatten();
@@ -763,9 +784,8 @@ fn apply_inner(
                 if title.is_empty() || existing.contains(&indexer::norm_title(title)) {
                     continue;
                 }
-                let folder_path = match (create_folders, &period_dir) {
-                    (true, Some(pd)) => {
-                        let dir = pd.join(crate::sanitize_name(title));
+                let folder_path = match (create_folders, period_dir.as_ref().and_then(|pd| crate::organize::child(pd, title).ok())) {
+                    (true, Some(dir)) => {
                         let _ = std::fs::create_dir_all(&dir);
                         dir.to_string_lossy().to_string()
                     }
@@ -852,6 +872,71 @@ mod tests {
 
     fn tf(json: &str) -> TemplateFile {
         parse(json).unwrap()
+    }
+
+    /// Names like ".." in a template make folders right where they belong: nothing
+    /// outside the creator's folder, no reward on its month's folder.
+    #[test]
+    fn dot_names_stay_in_the_creator_folder() {
+        let base = std::env::temp_dir().join(format!("mc-tpl-dots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let conn = crate::db::open(&base.join("micoll.db")).unwrap();
+        let lib = base.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let raw = r#"{"micollTemplate":1,"artist":{"name":"Nora"},
+            "platforms":[
+              {"name":"..","periods":[{"year":2026,"month":3,"rewards":[{"title":".."},{"title":"Backstage"}]}]},
+              {"name":"Patreon","periods":[{"year":2026,"month":4,"rewards":[{"title":".."},{"title":"."},{"title":"CON"}]}]}
+            ]}"#;
+        let t = tf(raw);
+        apply_template(&conn, &t, raw, true, Some(&lib)).unwrap();
+        // only the creator's folder at the top
+        let top: Vec<String> = std::fs::read_dir(&lib).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(top, vec!["Nora".to_string()]);
+        // every reward's folder is a folder of its own, right in its month's
+        let nora = lib.join("Nora");
+        let mut stmt = conn.prepare("SELECT folder_path FROM rewards").unwrap();
+        let folders: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap().flatten().collect();
+        // ".." and "." in one month are one title (the second is left out as known)
+        assert_eq!(folders.len(), 4);
+        for f in &folders {
+            let p = std::path::Path::new(f);
+            assert!(p.starts_with(&nora), "{f}");
+            assert!(p.components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::Prefix(_) | std::path::Component::RootDir)), "{f}");
+            // reward / month / year / platform / Nora
+            assert_eq!(p.strip_prefix(&nora).unwrap().components().count(), 4, "{f}");
+            assert!(p.is_dir(), "{f}");
+        }
+        drop(stmt);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A template over the size limit isn't read.
+    #[test]
+    fn a_huge_template_is_refused() {
+        let big = format!("{{\"micollTemplate\":1,\"artist\":{{\"name\":\"A\"}},\"x\":\"{}\"}}", "a".repeat(MAX_BYTES as usize));
+        assert!(parse(&big).err().is_some_and(|e| e.contains("too big")));
+    }
+
+    /// A cover is checked by its header: a picture claiming a huge size isn't written.
+    #[test]
+    fn covers_have_a_sane_size() {
+        let png = |w: u32, h: u32| {
+            let mut b = Vec::new();
+            image::RgbImage::new(w, h).write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Png).unwrap();
+            b
+        };
+        let url = |b: &[u8]| format!("data:image/png;base64,{}", STANDARD.encode(b));
+        assert!(decode_cover(&url(&png(8, 8))).is_some());
+        // the header says 20000 x 20000 (the bytes are a real 8 x 8 picture with its size changed)
+        let mut huge = png(8, 8);
+        huge[16..20].copy_from_slice(&20000u32.to_be_bytes());
+        huge[20..24].copy_from_slice(&20000u32.to_be_bytes());
+        assert!(decode_cover(&url(&huge)).is_none());
+        // not a picture at all
+        assert!(decode_cover(&url(b"MZ not a picture")).is_none());
     }
 
     #[test]

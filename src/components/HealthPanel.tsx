@@ -14,6 +14,7 @@ import {
   User,
   Unlink,
   DatabaseBackup,
+  FolderX,
 } from "lucide-react";
 import {
   libraryHealth,
@@ -142,7 +143,8 @@ export function HealthPanel({ onClose }: { onClose: () => void }) {
     report &&
     report.missing === 0 &&
     report.brokenCollabs.length === 0 &&
-    report.orphanBackups.length === 0;
+    report.orphanBackups.length === 0 &&
+    !report.misplaced?.length;
 
   return (
     <motion.div
@@ -308,6 +310,39 @@ export function HealthPanel({ onClose }: { onClose: () => void }) {
                       {t("Remove broken links")}
                     </button>
                   </div>
+                </div>
+              )}
+
+              {/* rewards whose folder isn't their own (a month's or a year's folder): deleting
+                  one would take more with it. Only listed, never changed. */}
+              {!!report.misplaced?.length && (
+                <div className={cn("mb-4 border border-rose-500/35 bg-rose-500/10 p-3", round)}>
+                  <div className="flex items-center gap-2 text-sm text-rose-200">
+                    <FolderX className="h-4 w-4 shrink-0" />
+                    <span>
+                      {tp(
+                        "{n} rewards point at a folder that isn't their own (a month's, a year's or a creator's folder).",
+                        report.misplaced.length,
+                      )}
+                    </span>
+                  </div>
+                  <div className="mt-2 max-h-32 space-y-1 overflow-y-auto">
+                    {report.misplaced.map((m) => (
+                      <div
+                        key={m.id}
+                        className={cn("truncate border px-2.5 py-1.5 text-xs", dlg.soft, roundSm)}
+                        title={m.folderPath}
+                      >
+                        <span className="text-zinc-200">“{m.title}”</span>{" "}
+                        <span className="text-zinc-400">— {m.artist} · {m.folderPath}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-xs text-zinc-400">
+                    {t(
+                      "Don’t delete or move these in MiColl: it would take the whole folder with it. Rename the reward’s folder in your file manager, then rescan.",
+                    )}
+                  </p>
                 </div>
               )}
 

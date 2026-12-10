@@ -191,15 +191,17 @@ export function BreakCard({
           rim,
         )}
       >
-        <div className="relative flex min-h-[6rem] flex-1 items-center justify-center bg-[repeating-linear-gradient(135deg,theme(colors.zinc.800/.5)_0_10px,transparent_10px_20px)] px-2">
+        {/* square like a month card's cover, so a row of breaks is as high as one of months */}
+        <div className="relative flex aspect-square w-full grow items-center justify-center bg-[repeating-linear-gradient(135deg,theme(colors.zinc.800/.5)_0_10px,transparent_10px_20px)] px-2">
           <div className="flex flex-col items-center gap-1.5">
             <Coffee className={cn("h-8 w-8", cupColor, cupGlow)} style={cupStyle} />
             <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">{t("Break")}</span>
           </div>
         </div>
         {/* one height for every break card, so the cup sits at the same spot with or
-            without the "since …" line. The card is slim: the words wrap */}
-        <div className="flex h-16 shrink-0 flex-col items-center justify-center overflow-hidden px-2 text-center">
+            without the "since …" line. Long words wrap */}
+        {/* as high as a month card's footer (38-40 px), so the card has its size */}
+        <div className="flex h-[38px] shrink-0 flex-col items-center justify-center overflow-hidden px-2 text-center">
           <div className="text-balance break-words text-sm font-semibold leading-tight text-zinc-300">{title}</div>
           {onward && (
             <div className={cn("mt-0.5 text-balance break-words text-[11px] font-medium leading-tight", onwardInk)}>

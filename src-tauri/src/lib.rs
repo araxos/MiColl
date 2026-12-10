@@ -1032,7 +1032,7 @@ async fn rescan(app: AppHandle, db: State<'_, Db>) -> Result<ScanSummary, String
     progress(planned, planned, "");
     // fix user thumbnails whose file was moved/renamed
     let _ = db::repair_missing_previews(&conn);
-    reattach_moved(&app, &conn);
+    reattach_moved(&app, &conn, None);
     Ok(total)
 }
 
@@ -1068,7 +1068,7 @@ async fn rescan_collection(app: AppHandle, db: State<'_, Db>) -> Result<ScanSumm
     let summary = indexer::commit_cancellable(&conn, &plan, &progress).map_err(map_err)?;
     // fix user thumbnails whose file was moved/renamed
     let _ = db::repair_missing_previews(&conn);
-    reattach_moved(&app, &conn);
+    reattach_moved(&app, &conn, None);
     // a creator dragged into/out of the graveyard folder in Explorer: follow the disk
     // (not after a stop: the creators that weren't read yet would look empty)
     if !summary.cancelled {
@@ -1145,6 +1145,7 @@ async fn rescan_artist(
         ));
     };
     allow_asset_dir(&app, &dir);
+    let scan_dir = dir.clone();
     let progress = scan_progress(&app);
     progress(0, 0, "");
     let mut plan = if own_folder {
@@ -1166,17 +1167,33 @@ async fn rescan_artist(
         return Ok(ScanSummary { cancelled: true, ..ScanSummary::default() });
     }
     let summary = indexer::commit_cancellable(&conn, &plan, &progress).map_err(map_err)?;
-    let _ = db::repair_missing_previews(&conn);
-    reattach_moved(&app, &conn);
+    // only where this scan looked: the months' folders (their rewards' parents), else the
+    // creator's. The whole library is the full rescan's (a month's F5 read every cover and
+    // every file of the library on the disk, holding the DB, minutes on a big one)
+    let scope: Vec<String> = if period_key.is_some() || year_scope.is_some() {
+        let mut dirs: Vec<String> = plan
+            .iter()
+            .filter_map(|r| std::path::Path::new(&r.folder).parent().map(|p| p.to_string_lossy().into_owned()))
+            .collect();
+        dirs.sort();
+        dirs.dedup();
+        dirs
+    } else {
+        vec![scan_dir]
+    };
+    let _ = db::repair_missing_previews_in(&conn, Some(&scope));
+    reattach_moved(&app, &conn, Some(&scope));
     Ok(summary)
 }
 
 /// After a rescan: the versions, favourites, collections and sets of pictures renamed or
 /// moved outside MiColl go back onto them (fileprint.rs: only when sure, nothing is
 /// deleted). In the history, so it can be undone.
-fn reattach_moved(app: &AppHandle, conn: &rusqlite::Connection) {
+fn reattach_moved(app: &AppHandle, conn: &rusqlite::Connection, scope: Option<&[String]>) {
     let key = session_key(&app.state::<DekState>());
-    match fileprint::reattach(conn, key) {
+    // runs to the end (Stop stops the reading of the folders, not this): it only looks
+    // where the scan looked, so it's quick
+    match fileprint::reattach_in(conn, key, scope, &|| false) {
         Ok(moves) => {
             // (a history row keeps 300 items: more are several rows, each undone whole)
             for part in moves.chunks(300) {
@@ -2480,6 +2497,59 @@ struct HealthReport {
     broken_collabs: Vec<db::BrokenCollab>,
     /// MiSD backup folders nothing points to anymore. Only listed, never removed.
     orphan_backups: Vec<String>,
+    /// Rewards whose folder isn't a folder of their own (a month's, a year's or a
+    /// creator's folder, or a path with "." / ".."): deleting or moving one would take
+    /// more with it. Only listed, never changed.
+    misplaced: Vec<MisplacedReward>,
+}
+
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct MisplacedReward {
+    id: String,
+    title: String,
+    artist: String,
+    folder_path: String,
+}
+
+/// The rewards whose folder isn't their own (see HealthReport::misplaced):
+/// - a "." or ".." in the path;
+/// - it holds rewards of other months (it's a year's, a platform's or a creator's folder);
+/// - it's the month's own folder, rebuilt from the collection (not a reward made of the
+///   loose files right in the month folder, those are is_root).
+fn misplaced_rewards(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<MisplacedReward>> {
+    let key = |p: &str| p.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    let mut stmt = conn.prepare(
+        "SELECT r.id, r.title, r.folder_path, r.period_id, r.is_root, a.name
+         FROM rewards r JOIN periods p ON p.id = r.period_id JOIN artists a ON a.id = p.artist_id",
+    )?;
+    let rows: Vec<(i64, String, String, i64, bool, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, i64>(4)? != 0, r.get(5)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    // the real folders only (a template placeholder isn't one), by key
+    let real = |f: &str| !f.contains('\u{1}') && !f.is_empty();
+    let keys: std::collections::BTreeMap<String, i64> =
+        rows.iter().filter(|r| real(&r.2)).map(|r| (key(&r.2), r.3)).collect();
+    let mut out = Vec::new();
+    for (id, title, folder, period, is_root, artist) in &rows {
+        if !real(folder) {
+            continue;
+        }
+        let k = key(folder);
+        let dots = std::path::Path::new(folder)
+            .components()
+            .any(|c| matches!(c, std::path::Component::CurDir | std::path::Component::ParentDir));
+        let below = format!("{k}\\");
+        let holds_others = keys.range(below.clone()..).take_while(|(o, _)| o.starts_with(&below)).any(|(_, p)| p != period);
+        let is_month = !is_root
+            && db::period_scope(conn, *period).ok().flatten().is_some_and(|(a, pl, y, m, n)| {
+                y.is_some() && managed_month_dir(conn, &a, pl.as_deref(), y, m, n).is_some_and(|d| key(&d.to_string_lossy()) == k)
+            });
+        if dots || holds_others || is_month {
+            out.push(MisplacedReward { id: id.to_string(), title: title.clone(), artist: artist.clone(), folder_path: folder.clone() });
+        }
+    }
+    Ok(out)
 }
 
 /// The top missing FOLDER of path (the folder or drive that's gone).
@@ -2495,13 +2565,14 @@ fn broken_root(path: &str) -> Option<std::path::PathBuf> {
 #[tauri::command]
 async fn library_health(db: State<'_, Db>) -> Result<HealthReport, String> {
     let _work = busy::hold("checking the library");
-    let (rows, sd_paths, broken_collabs, orphan_backups) = {
+    let (rows, sd_paths, broken_collabs, orphan_backups, misplaced) = {
         let conn = db.conn();
         (
             db::images_with_artist(&conn).map_err(map_err)?,
             sd::sd_image_paths(&conn).map_err(map_err)?,
             db::broken_collabs(&conn).map_err(map_err)?,
             sd::orphan_backups(&conn).unwrap_or_default(),
+            misplaced_rewards(&conn).map_err(map_err)?,
         )
     };
     tauri::async_runtime::spawn_blocking(move || {
@@ -2543,6 +2614,7 @@ async fn library_health(db: State<'_, Db>) -> Result<HealthReport, String> {
             broken_roots,
             broken_collabs,
             orphan_backups,
+            misplaced,
         }
     })
     .await
@@ -4328,20 +4400,41 @@ fn set_image_collection(
     db::set_image_collection(&conn, collection_id, &path, on).map_err(map_err)
 }
 
-/// Open a URL in the default browser.
-/// Uses ShellExecuteW instead of "cmd /c start" (cmd broke URLs with & % ^ @).
-/// A URL without scheme gets https:// so it doesn't open as a file.
-#[tauri::command]
-fn open_url(url: String) -> Result<(), String> {
-    let url = url.trim();
-    if url.is_empty() {
+/// A link as it may be opened: only a web page (http or https, with a host). A link
+/// without a scheme gets https:// ("example.com"). Everything else is refused: file:
+/// links and UNC paths (they'd run a program), Windows protocols (search-ms:,
+/// ms-settings:), javascript: … A link comes from the user, a creator's links or a
+/// template, so nothing of it may reach Windows unchecked.
+fn web_url(input: &str) -> Result<String, String> {
+    let s = input.trim();
+    if s.is_empty() {
         return Err("empty URL".into());
     }
-    let normalized = if url.contains("://") {
-        url.to_string()
-    } else {
-        format!("https://{url}")
-    };
+    let refuse = || Err(format!("Only web links (http, https) open: “{s}”"));
+    // a path (\\server\share, C:\x) is never a link
+    if s.starts_with('\\') || s.starts_with("//") || s.contains('\\') {
+        return refuse();
+    }
+    // its own scheme ("search-ms:", "javascript:"); "example.com:8080/x" is a host
+    let scheme = s.split_once(':').filter(|(a, rest)| {
+        let mut ch = a.chars();
+        ch.next().is_some_and(|c| c.is_ascii_alphabetic())
+            && ch.all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+            && !rest.starts_with(|c: char| c.is_ascii_digit())
+    });
+    let full = if scheme.is_some() || s.contains("://") { s.to_string() } else { format!("https://{s}") };
+    let parsed = url::Url::parse(&full).map_err(|_| format!("Not a web link: “{s}”"))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none_or(str::is_empty) {
+        return refuse();
+    }
+    Ok(parsed.to_string())
+}
+
+/// Open a web link in the default browser (only http/https, see web_url).
+/// Uses ShellExecuteW instead of "cmd /c start" (cmd broke URLs with & % ^ @).
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let normalized = web_url(&url)?;
     #[cfg(target_os = "windows")]
     {
         use std::ffi::OsStr;
@@ -4871,7 +4964,7 @@ fn rename_rewards_in(conn: &rusqlite::Connection, items: &[RenameItem], log: boo
             .ok_or("Reward not found.")?;
         let title = it.name.trim().to_string();
         let stem = sanitize_name(&title);
-        if stem.is_empty() {
+        if blank_name(&title) {
             return Err("Name can’t be empty.".into());
         }
         // right in a year (no category folder around it): not a card's or month's name
@@ -4990,7 +5083,7 @@ fn rename_images_in(conn: &rusqlite::Connection, items: &[RenameItem], log: bool
     for it in items {
         let (path, rel, _rid) = db::image_row(conn, it.id).map_err(map_err)?.ok_or("Image not found.")?;
         let stem = sanitize_name(it.name.trim());
-        if stem.is_empty() {
+        if blank_name(&it.name) {
             return Err("Name can’t be empty.".into());
         }
         let p = std::path::Path::new(&path);
@@ -5056,13 +5149,15 @@ fn rename_images_in(conn: &rusqlite::Connection, items: &[RenameItem], log: bool
     Ok(())
 }
 
-/// Replace characters not allowed in Windows paths.
+/// A safe folder or file name (organize::sanitize): never empty, never "." or "..",
+/// no device names. Joined to a folder it's always right in that folder.
 fn sanitize_name(s: &str) -> String {
-    s.chars()
-        .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
-        .collect::<String>()
-        .trim()
-        .to_string()
+    organize::sanitize(s)
+}
+
+/// Nothing but spaces and dots: no name at all (sanitize_name would make it "_").
+fn blank_name(s: &str) -> bool {
+    s.trim_matches(|c: char| c == ' ' || c == '.').is_empty()
 }
 
 /// Create a user-made artist: optionally empty folders (Platform[/Year/01..12]),
@@ -5086,7 +5181,7 @@ fn create_artist(
 ) -> Result<i64, String> {
     let conn = db.conn();
     let clean = sanitize_name(&name);
-    if clean.is_empty() {
+    if blank_name(&name) {
         return Err("Artist name is required.".into());
     }
     // this only makes new creators: it would change an existing one's style and type
@@ -5275,8 +5370,9 @@ async fn stage_files_for_import(
         let reward = if files.len() == 1 {
             files[0]
                 .file_stem()
-                .map(|s| sanitize_name(&s.to_string_lossy()))
-                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string_lossy().into_owned())
+                .filter(|s| !blank_name(s))
+                .map(|s| sanitize_name(&s))
                 .unwrap_or_else(|| "New reward".to_string())
         } else {
             "New reward".to_string()
@@ -6136,13 +6232,39 @@ fn show_in_explorer(path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Files Windows would run instead of open: never handed to it.
+const RUNNABLE_EXTS: &[&str] = &[
+    "exe", "com", "bat", "cmd", "msi", "msp", "scr", "pif", "lnk", "url", "ps1", "psm1", "vbs", "vbe", "js", "jse",
+    "wsf", "wsh", "hta", "cpl", "jar", "reg", "inf", "scf", "appref-ms", "application", "msc", "gadget", "settingcontent-ms",
+];
+
 /// Open a file with its default app (Photoshop for PSD, PDF reader for PDF...).
-/// For the files MiColl can't show itself.
+/// For the files MiColl can't show itself. Only a file of the library (a picture or
+/// file of a reward, or a version of one) and never one Windows would run.
 #[tauri::command]
-fn open_with_default(app: AppHandle, path: String) -> Result<(), String> {
+fn open_with_default(app: AppHandle, db: State<Db>, path: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     if !std::path::Path::new(&path).is_file() {
         return Err(format!("{path} is not there any more."));
+    }
+    let ext = std::path::Path::new(&path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if RUNNABLE_EXTS.contains(&ext.as_str()) {
+        return Err("MiColl doesn't open programs or shortcuts.".into());
+    }
+    let known: bool = db
+        .conn()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM images WHERE file_path = ?1 COLLATE NOCASE)
+                 OR EXISTS(SELECT 1 FROM image_versions WHERE file_path = ?1 COLLATE NOCASE)",
+            [&path],
+            |r| r.get(0),
+        )
+        .map_err(map_err)?;
+    if !known {
+        return Err("Only files of the library open from here.".into());
     }
     app.opener().open_path(path, None::<&str>).map_err(map_err)
 }
@@ -8612,6 +8734,22 @@ fn achievements_overview(db: State<Db>) -> Result<achievements::Overview, String
 #[tauri::command]
 fn achievements_seen(db: State<Db>) -> Result<(), String> {
     achievements::mark_seen(&db.conn()).map_err(map_err)
+}
+
+/// The coins with a tier not looked at yet (the dot on the Achievements button).
+#[tauri::command]
+fn achievements_fresh(db: State<Db>) -> Result<Vec<String>, String> {
+    achievements::fresh_coins(&db.conn()).map_err(map_err)
+}
+
+/// A coin was looked at on the page: its NEW badge goes, every window is told
+/// ("achievements-fresh") so the dot can go too.
+#[tauri::command]
+fn achievements_coin_seen(app: AppHandle, db: State<Db>, coin: String) -> Result<(), String> {
+    if achievements::coin_seen(&db.conn(), &coin).map_err(map_err)? {
+        let _ = app.emit("achievements-fresh", ());
+    }
+    Ok(())
 }
 
 /// Count something only the window sees (a pinned creator, "Check for updates").
@@ -12865,8 +13003,8 @@ async fn mega_upload_media(
                 let renamed = names
                     .as_ref()
                     .and_then(|ns| ns.get(i))
-                    .map(|s| sanitize_name(s))
-                    .filter(|s| !s.is_empty());
+                    .filter(|s| !blank_name(s))
+                    .map(|s| sanitize_name(s));
                 let dest = match renamed {
                     Some(nm) => unique_dest(&tmpdir, std::ffi::OsStr::new(&nm)),
                     None => unique_dest(&tmpdir, fname),
@@ -13026,6 +13164,11 @@ fn import_template(
 /// Import a template from a file.
 #[tauri::command]
 fn import_template_file(app: AppHandle, path: String) -> Result<TemplatePreview, String> {
+    // not read at all when it's too big (template::parse says so too)
+    let size = std::fs::metadata(&path).map_err(|e| format!("Couldn't read {path}: {e}"))?.len();
+    if size > template::MAX_BYTES {
+        return Err(format!("This template is too big (over {} MB).", template::MAX_BYTES / (1024 * 1024)));
+    }
     let json = std::fs::read_to_string(&path).map_err(|e| format!("Couldn't read {path}: {e}"))?;
     import_template(app, json, None, None)
 }
@@ -14856,6 +14999,8 @@ pub fn run() {
             notes::notes_status,
             achievements_overview,
             achievements_seen,
+            achievements_fresh,
+            achievements_coin_seen,
             achievements_count,
             achievements_watched,
             achievements_check,
@@ -14960,6 +15105,68 @@ pub fn run() {
 }
 
 /* ---- integration test against the real sample data ------------------- */
+
+#[cfg(test)]
+mod web_url_tests {
+    use super::web_url;
+
+    #[test]
+    fn only_web_links_open() {
+        assert_eq!(web_url("https://example.com").unwrap(), "https://example.com/");
+        assert_eq!(web_url("example.com").unwrap(), "https://example.com/");
+        assert_eq!(web_url("  example.com/a b ").unwrap(), "https://example.com/a%20b");
+        assert_eq!(web_url("http://example.com/a?b=1&c=%20").unwrap(), "http://example.com/a?b=1&c=%20");
+        assert_eq!(web_url("example.com:8080/x").unwrap(), "https://example.com:8080/x");
+        assert_eq!(web_url("HTTPS://Example.com").unwrap(), "https://example.com/");
+        for bad in [
+            "file:///C:/x.exe",
+            "file://server/share/x.exe",
+            "search-ms://query",
+            "search-ms:query=x",
+            "ms-settings://",
+            "ms-settings:display",
+            "\\\\server\\share\\x.exe",
+            "//server/share/x.exe",
+            "C:\\x.exe",
+            "C:/x.exe",
+            "javascript:alert(1)",
+            "mailto:a@b.c",
+            "",
+            "   ",
+            "https://",
+        ] {
+            assert!(web_url(bad).is_err(), "{bad:?} must not open");
+        }
+    }
+}
+
+#[cfg(test)]
+mod misplaced_tests {
+    use super::misplaced_rewards;
+
+    /// A reward whose folder is a month's or a year's (a ".." from an old template) is
+    /// listed, an ordinary one, a nested one and one of loose files aren't.
+    #[test]
+    fn rewards_out_of_their_folder_are_listed() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO artists(id, name) VALUES(1, 'Nora');
+             INSERT INTO periods(id, artist_id, platform, year, month, span, label, folder_path) VALUES
+               (1, 1, 'P', 2026, 3, 1, 'm', 'k1'), (2, 1, 'P', 2026, 4, 1, 'm', 'k2');
+             INSERT INTO rewards(id, period_id, title, folder_path, is_root) VALUES
+               (1, 1, 'Backstage', 'C:/lib/Nora/P/2026/03/Backstage', 0),
+               (2, 1, 'Bonus', 'C:/lib/Nora/P/2026/03/Backstage/Bonus', 0),
+               (3, 2, 'Photoshoot', 'C:/lib/Nora/P/2026/04/Photoshoot', 0),
+               (4, 2, 'loose', 'C:/lib/Nora/P/2026/04', 1),
+               (5, 2, '..', 'C:/lib/Nora/P/2026', 0),
+               (6, 1, 'dots', 'C:/lib/Nora/P/2026/03/../03/x', 0);",
+        )
+        .unwrap();
+        let got: Vec<String> = misplaced_rewards(&conn).unwrap().into_iter().map(|m| m.id).collect();
+        assert_eq!(got, vec!["5".to_string(), "6".to_string()]);
+    }
+}
 
 #[cfg(test)]
 mod upscale_tests {

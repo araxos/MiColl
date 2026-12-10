@@ -2491,6 +2491,11 @@ export interface HealthReport {
    * Empty while the disk is unplugged.
    */
   orphanBackups: string[];
+  /**
+   * Rewards whose folder isn't their own (a month's, a year's or a creator's folder, or a
+   * path with "." / ".."): deleting or moving one would take more with it. Only listed.
+   */
+  misplaced?: { id: string; title: string; artist: string; folderPath: string }[];
 }
 export interface BrokenCollab {
   rewardId: number;
@@ -3196,6 +3201,8 @@ export interface CoinState {
   names: string[];
   /** when each reached tier was reached (unix seconds), lowest first */
   dates: number[];
+  /** a tier reached that wasn't looked at on the page yet (NEW) */
+  fresh?: boolean;
 }
 
 export interface AchievementsOverview {
@@ -3217,6 +3224,21 @@ export async function achievementsOverview(): Promise<AchievementsOverview> {
 export async function achievementsSeen(): Promise<void> {
   return invoke("achievements_seen");
 }
+
+/** The coins with a tier not looked at yet (the dot on the Achievements button). */
+export async function achievementsFresh(): Promise<string[]> {
+  return invoke<string[]>("achievements_fresh");
+}
+
+/** A coin was looked at: its NEW badge goes (every window hears ACHIEVEMENTS_FRESH_EVENT). */
+export async function achievementsCoinSeen(coin: string): Promise<void> {
+  return invoke("achievements_coin_seen", { coin });
+}
+
+/** A coin's NEW badge went (Tauri event to every window). */
+export const ACHIEVEMENTS_FRESH_EVENT = "achievements-fresh";
+/** The page loaded the coins (it may have reached some on the way): look again. */
+export const ACHIEVEMENTS_LOOKED = "micoll:achievements-looked";
 
 /** Count something only the window sees (told by the event too). */
 export async function achievementsCount(

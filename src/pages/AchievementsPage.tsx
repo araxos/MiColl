@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/Button";
 import { useActions } from "@/actions";
 import {
   ACHIEVEMENTS_EVENT,
+  ACHIEVEMENTS_LOOKED,
+  achievementsCoinSeen,
   achievementsSeen,
   type AchievementsOverview,
   type CoinState,
@@ -50,6 +52,8 @@ export function AchievementsPage({ onLock }: { onLock?: () => void }) {
     try {
       const o = await loadAchievements();
       setData(o);
+      // it may have reached coins on the way: the dot looks again
+      window.dispatchEvent(new Event(ACHIEVEMENTS_LOOKED));
       if (o.firstVisit) {
         setWelcome(true);
         void achievementsSeen().catch(() => {});
@@ -71,6 +75,12 @@ export function AchievementsPage({ onLock }: { onLock?: () => void }) {
     return () => off?.();
   }, [load]);
 
+  // the mouse on a NEW coin: its badge goes (here at once, stored behind)
+  const seen = useCallback((id: string) => {
+    setData((d) => (d ? { ...d, coins: d.coins.map((c) => (c.id === id ? { ...c, fresh: false } : c)) } : d));
+    void achievementsCoinSeen(id).catch(() => {});
+  }, []);
+
   const coins = data?.coins ?? [];
   const of = (g: CoinState["group"]) => coins.filter((c) => c.group === g);
   const crown = of("crown")[0];
@@ -90,7 +100,7 @@ export function AchievementsPage({ onLock }: { onLock?: () => void }) {
       </div>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] justify-items-center gap-x-4 gap-y-7">
         {list.map((c) => (
-          <Coin key={c.id} coin={c} creator={c.id === "devotion" ? creator : null} />
+          <Coin key={c.id} coin={c} creator={c.id === "devotion" ? creator : null} onSeen={() => seen(c.id)} />
         ))}
       </div>
     </section>
@@ -104,7 +114,7 @@ export function AchievementsPage({ onLock }: { onLock?: () => void }) {
       <div className="ach-page mx-auto max-w-6xl space-y-5 px-6 py-5 2xl:px-10">
         {crown && (
           <section className={cn("ach-section ach-crown flex flex-wrap items-center gap-8 p-6", plate)}>
-            <Coin coin={crown} size="lg" bare />
+            <Coin coin={crown} size="lg" bare onSeen={() => seen(crown.id)} />
             <div className="min-w-[14rem] flex-1 space-y-2">
               <p className="ach-heading text-lg font-semibold">MiCollector</p>
               <p className="ach-sub text-sm">{t("Bring all 12 main rows to Holo.")}</p>

@@ -22,6 +22,8 @@ export const dict: Dict = {
   "{n} more#other": "{n} more",
   "{n} files#one": "{n} file",
   "{n} files#other": "{n} files",
+  "{n} rewards point at a folder that isn't their own (a month's, a year's or a creator's folder).#one": "{n} reward points at a folder that isn't its own (a month's, a year's or a creator's folder).",
+  "{n} rewards point at a folder that isn't their own (a month's, a year's or a creator's folder).#other": "{n} rewards point at a folder that isn't their own (a month's, a year's or a creator's folder).",
   "{n} versions#one": "{n} version",
   "{n} versions#other": "{n} versions",
   "{n} files from your phone#one": "{n} file from your phone",

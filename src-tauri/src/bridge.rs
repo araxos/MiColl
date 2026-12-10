@@ -1362,7 +1362,7 @@ fn served_root(conn: &rusqlite::Connection) -> Result<PathBuf, String> {
 }
 
 /// A path from the phone, relative to the root: only plain parts (no .., drive
-/// letters or absolute paths), and only inside creator folders (not the graveyard,
+/// letters, absolute paths, streams or device names, see organize::is_plain_name), and only inside creator folders (not the graveyard,
 /// "." or "_" folders, the same ones the gallery leaves out).
 fn safe_path(root: &Path, token: &str) -> Option<PathBuf> {
     let token = token.replace('\\', "/");
@@ -1371,7 +1371,8 @@ fn safe_path(root: &Path, token: &str) -> Option<PathBuf> {
     for (i, c) in rel.components().enumerate() {
         let Component::Normal(part) = c else { return None };
         let part_s = part.to_str()?;
-        if part_s.starts_with('.') || (i == 0 && !is_artist_dir(Path::new(part_s))) {
+        // also no "a.jpg:x" (a hidden stream), "name." or a device name (CON, nul.txt)
+        if part_s.starts_with('.') || !crate::organize::is_plain_name(part_s) || (i == 0 && !is_artist_dir(Path::new(part_s))) {
             return None;
         }
         out.push(part);

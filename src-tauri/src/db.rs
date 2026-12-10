@@ -3122,6 +3122,22 @@ pub fn delete_images_by_ids(conn: &Connection, ids: &[i64]) -> rusqlite::Result<
 /// Fix previews/covers whose file is gone (e.g. moved). Finds the file again by
 /// its "<reward-folder>\<file-name>" tail. Returns how many were fixed.
 pub fn repair_missing_previews(conn: &Connection) -> rusqlite::Result<u32> {
+    repair_missing_previews_in(conn, None)
+}
+
+/// A path inside one of the folders (case and slashes don't matter). None: everywhere.
+pub fn in_scope(path: &str, scope: Option<&[String]>) -> bool {
+    let Some(dirs) = scope else { return true };
+    let p = path.replace('/', "\\").to_lowercase();
+    dirs.iter().any(|d| {
+        let d = d.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+        p == d || p.starts_with(&format!("{d}\\"))
+    })
+}
+
+/// repair_missing_previews for the covers inside these folders only (a month's rescan
+/// looks at that month, not at every cover of the library on the disk).
+pub fn repair_missing_previews_in(conn: &Connection, scope: Option<&[String]>) -> rusqlite::Result<u32> {
     // all image paths, normalized
     let images: Vec<String> = {
         let mut stmt = conn.prepare("SELECT file_path FROM images")?;
@@ -3202,19 +3218,22 @@ pub fn repair_missing_previews(conn: &Connection) -> rusqlite::Result<u32> {
         fallback
     };
 
-    for (table, col, scope) in [
+    for (table, col, own) in [
         ("artists", "preview_image", "NULL"),
         ("periods", "preview_image", "NULL"),
         ("rewards", "cover_image", "folder_path"),
     ] {
         let rows: Vec<(i64, String, Option<String>)> = {
             let mut stmt = conn.prepare(&format!(
-                "SELECT id, {col}, {scope} FROM {table} WHERE {col} IS NOT NULL AND {col} <> ''"
+                "SELECT id, {col}, {own} FROM {table} WHERE {col} IS NOT NULL AND {col} <> ''"
             ))?;
             let it = stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?, r.get(2)?)))?;
             it.collect::<rusqlite::Result<Vec<_>>>()?
         };
         for (id, path, within) in rows {
+            if !in_scope(&path, scope) {
+                continue;
+            }
             if let Some(np) = relocate(&path, within.as_deref()) {
                 if np != path {
                     conn.execute(
@@ -3503,8 +3522,9 @@ pub fn delete_image(conn: &Connection, image_id: i64) -> rusqlite::Result<()> {
         params![image_id],
     )?;
     // remove edit versions of this file
-    if let Some(p) = image_path(conn, image_id)? {
-        delete_versions_for_orig_paths(conn, &[p])?;
+    let gone = image_path(conn, image_id)?;
+    if let Some(p) = &gone {
+        delete_versions_for_orig_paths(conn, &[p.clone()])?;
     }
     conn.execute("DELETE FROM images WHERE id = ?1", params![image_id])?;
     if let Some(rid) = reward_id {
@@ -3516,16 +3536,24 @@ pub fn delete_image(conn: &Connection, image_id: i64) -> rusqlite::Result<()> {
             conn.execute("DELETE FROM rewards WHERE id = ?1", params![rid])?;
             prune(conn)?;
         } else {
+            conn.execute("UPDATE rewards SET image_count = ?1 WHERE id = ?2", params![remaining, rid])?;
+            // the cover was this picture (or there's none): the next one where the viewer's
+            // order starts (a saved folder order, the reward's or the creator's). Any other
+            // cover stays, a picked one too
             let cover: Option<String> = conn
-                .query_row(
-                    "SELECT file_path FROM images WHERE reward_id = ?1 ORDER BY sort, rel_name LIMIT 1",
-                    params![rid],
-                    |r| r.get(0),
-                )
-                .optional()?;
+                .query_row("SELECT cover_image FROM rewards WHERE id = ?1", params![rid], |r| r.get(0))
+                .optional()?
+                .flatten();
+            if cover.is_none() || cover == gone {
+                conn.execute("UPDATE rewards SET cover_image = NULL, cover_custom = 0 WHERE id = ?1", params![rid])?;
+            }
+            refresh_auto_cover(conn, rid, None)?;
+            // only videos or other files left: the first of them, as before
             conn.execute(
-                "UPDATE rewards SET image_count = ?1, cover_image = ?2 WHERE id = ?3",
-                params![remaining, cover, rid],
+                "UPDATE rewards SET cover_image =
+                   (SELECT file_path FROM images WHERE reward_id = ?1 ORDER BY sort, rel_name LIMIT 1)
+                 WHERE id = ?1 AND cover_image IS NULL",
+                params![rid],
             )?;
         }
     }
@@ -4254,6 +4282,40 @@ pub fn delete_versions_for_orig_paths(conn: &Connection, orig_paths: &[String]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cover picture deleted: the next cover comes where the saved folder order
+    /// starts (Photoshoot before Backstage), not A-Z. Another picture deleted: the cover
+    /// stays, a picked one too.
+    #[test]
+    fn a_deleted_cover_makes_way_for_the_ordered_one() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO artists(id, name) VALUES(1, 'Nora');
+             INSERT INTO periods(id, artist_id, platform, year, month, span, label, folder_path) VALUES(1, 1, 'P', 2026, 3, 1, 'm', 'k');
+             INSERT INTO rewards(id, period_id, title, folder_path, image_count) VALUES(1, 1, 'R', 'C:\\R', 4);
+             INSERT INTO images(id, reward_id, file_path, rel_name, sort) VALUES
+               (1, 1, 'C:\\R\\Backstage\\01.jpg', 'Backstage/01.jpg', 0),
+               (2, 1, 'C:\\R\\Backstage\\02.jpg', 'Backstage/02.jpg', 1),
+               (3, 1, 'C:\\R\\Photoshoot\\01.jpg', 'Photoshoot/01.jpg', 2),
+               (4, 1, 'C:\\R\\Photoshoot\\02.jpg', 'Photoshoot/02.jpg', 3);",
+        )
+        .unwrap();
+        // the creator's order: Photoshoot first
+        set_setting(&conn, "folder_order:artist:1", r#"["Photoshoot"]"#).unwrap();
+        follow_folder_order(&conn, 1).unwrap();
+        let cover = |c: &Connection| c.query_row("SELECT cover_image FROM rewards WHERE id = 1", [], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!(cover(&conn), "C:\\R\\Photoshoot\\01.jpg");
+        delete_image(&conn, 3).unwrap();
+        assert_eq!(cover(&conn), "C:\\R\\Photoshoot\\02.jpg");
+        // another picture goes: the cover stays
+        delete_image(&conn, 1).unwrap();
+        assert_eq!(cover(&conn), "C:\\R\\Photoshoot\\02.jpg");
+        // a picked cover stays when another picture goes
+        conn.execute("UPDATE rewards SET cover_image = 'C:\\R\\Backstage\\02.jpg', cover_custom = 1 WHERE id = 1", []).unwrap();
+        delete_image(&conn, 4).unwrap();
+        assert_eq!(cover(&conn), "C:\\R\\Backstage\\02.jpg");
+    }
 
     /// A card note is trimmed, cut to CARD_NOTE_MAX and blank removes it; a rescan's
     /// reload shows it.

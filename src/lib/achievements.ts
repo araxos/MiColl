@@ -35,7 +35,9 @@ import {
   Trophy,
   LayoutTemplate,
 } from "lucide-react";
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { ACHIEVEMENTS_EVENT, ACHIEVEMENTS_FRESH_EVENT, ACHIEVEMENTS_LOOKED, achievementsFresh } from "@/api/library";
+import { isTauri } from "@/lib/tauri";
 import { queuePrefsSync } from "@/lib/prefs";
 
 /** Each coin's row name and what it counts (English keys for t()). */
@@ -170,4 +172,39 @@ export function useAchievementsOn(): boolean {
 
 export function achievementsOn(): boolean {
   return read();
+}
+
+/**
+ * How many coins have a tier not looked at yet (NEW on the page): the dot on the
+ * Achievements button. Looks again when a coin is reached, when one is looked at (any
+ * window) and when the page loaded the coins.
+ */
+export function useFreshCoins(): number {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let alive = true;
+    const look = () =>
+      void achievementsFresh()
+        .then((list) => alive && setN(list.length))
+        .catch(() => {});
+    look();
+    const offs: (() => void)[] = [];
+    void import("@tauri-apps/api/event")
+      .then(async ({ listen }) => {
+        for (const ev of [ACHIEVEMENTS_EVENT, ACHIEVEMENTS_FRESH_EVENT]) {
+          const off = await listen(ev, look);
+          if (alive) offs.push(off);
+          else off();
+        }
+      })
+      .catch(() => {});
+    window.addEventListener(ACHIEVEMENTS_LOOKED, look);
+    return () => {
+      alive = false;
+      offs.forEach((f) => f());
+      window.removeEventListener(ACHIEVEMENTS_LOOKED, look);
+    };
+  }, []);
+  return n;
 }

@@ -191,6 +191,13 @@ pub fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
             INSERT OR IGNORE INTO achievement_wishes(reward_id) VALUES (NEW.id);
         END;",
     )?;
+    // a tier not looked at yet on the page (its NEW badge); the ones from before were
+    let has_seen = conn
+        .prepare("SELECT 1 FROM pragma_table_info('achievement_coins') WHERE name = 'seen'")?
+        .exists([])?;
+    if !has_seen {
+        conn.execute("ALTER TABLE achievement_coins ADD COLUMN seen INTEGER NOT NULL DEFAULT 1", [])?;
+    }
     seed(conn)
 }
 
@@ -428,7 +435,7 @@ fn award(conn: &Connection, coins: &[&Coin]) -> rusqlite::Result<Vec<Earned>> {
         let reached = coin.needs.iter().take_while(|&&need| value >= need).count() as i64;
         for tier in (had + 1)..=reached {
             conn.execute(
-                "INSERT OR IGNORE INTO achievement_coins(coin, tier, at) VALUES(?1, ?2, ?3)",
+                "INSERT OR IGNORE INTO achievement_coins(coin, tier, at, seen) VALUES(?1, ?2, ?3, 0)",
                 params![coin.id, tier, at],
             )?;
             out.push(Earned { coin: coin.id.into(), tier, name: coin.names[(tier - 1) as usize].into() });
@@ -545,6 +552,8 @@ pub struct CoinState {
     pub names: &'static [&'static str],
     /// when each reached tier was reached (unix seconds), lowest first
     pub dates: Vec<i64>,
+    /// a tier reached that wasn't looked at on the page yet (NEW)
+    pub fresh: bool,
 }
 
 #[derive(Serialize)]
@@ -579,6 +588,7 @@ pub fn overview(conn: &Connection) -> rusqlite::Result<Overview> {
             needs: c.needs,
             names: c.names,
             dates,
+            fresh: is_fresh(conn, c.id)?,
         });
     }
     let best = lib.best()?;
@@ -594,6 +604,22 @@ pub fn overview(conn: &Connection) -> rusqlite::Result<Overview> {
         best_creator: best.name,
         best_creator_nsfw: nsfw,
     })
+}
+
+fn is_fresh(conn: &Connection, coin: &str) -> rusqlite::Result<bool> {
+    conn.prepare_cached("SELECT 1 FROM achievement_coins WHERE coin = ?1 AND seen = 0")?.exists(params![coin])
+}
+
+/// The coins with a tier not looked at yet (the dot on the Achievements button).
+pub fn fresh_coins(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT DISTINCT coin FROM achievement_coins WHERE seen = 0 ORDER BY coin")?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
+    rows.collect()
+}
+
+/// A coin was looked at (the mouse on it): its NEW badge goes. True when it had one.
+pub fn coin_seen(conn: &Connection, coin: &str) -> rusqlite::Result<bool> {
+    Ok(conn.execute("UPDATE achievement_coins SET seen = 1 WHERE coin = ?1 AND seen = 0", params![coin])? > 0)
 }
 
 /// The page was seen (the first-visit animation ran).
@@ -850,6 +876,35 @@ mod tests {
         c.execute("UPDATE rewards SET status = 'owned'", []).unwrap();
         assert_eq!(Library::new(&c).value(Source::Wishes).unwrap(), 1);
         assert_eq!(check_all(&c).unwrap().iter().find(|e| e.coin == "wish").unwrap().name, "Wish Granted");
+    }
+
+    /// A tier reached is NEW until the coin is looked at; the next tier is NEW again.
+    #[test]
+    fn a_new_tier_is_fresh_until_seen() {
+        let c = db();
+        assert!(fresh_coins(&c).unwrap().is_empty());
+        // 25 upscaled: Sharp's bronze
+        let got = add(&c, key::UPSCALED, 25).unwrap();
+        let first = got.first().expect("something reached").coin.clone();
+        assert_eq!(first, "sharp");
+        assert!(fresh_coins(&c).unwrap().contains(&first));
+        assert!(overview(&c).unwrap().coins.iter().find(|x| x.id == first).unwrap().fresh);
+        assert!(coin_seen(&c, &first).unwrap());
+        assert!(!coin_seen(&c, &first).unwrap());
+        assert!(!fresh_coins(&c).unwrap().contains(&first));
+        // the next tier: NEW again
+        c.execute("INSERT INTO achievement_coins(coin, tier, at, seen) VALUES(?1, 9, 1, 0)", params![first]).unwrap();
+        assert!(fresh_coins(&c).unwrap().contains(&first));
+    }
+
+    /// Tiers from before the NEW badge (rows without the column) count as seen.
+    #[test]
+    fn old_tiers_are_seen() {
+        let c = db();
+        c.execute("INSERT INTO achievement_coins(coin, tier, at) VALUES('sharp', 1, 1)", []).unwrap();
+        assert!(fresh_coins(&c).unwrap().is_empty());
+        // the column comes only once (a second start finds it)
+        ensure_tables(&c).unwrap();
     }
 
     #[test]

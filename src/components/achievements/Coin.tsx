@@ -17,12 +17,15 @@ export function Coin({
   /** shown on the back of Devotion (null: hidden in SFW and safe mode) */
   creator,
   bare,
+  onSeen,
 }: {
   coin: CoinState;
   size?: "md" | "lg" | "sm";
   creator?: string | null;
   /** only the coin, no words under it */
   bare?: boolean;
+  /** the mouse came onto a NEW coin (its badge goes) */
+  onSeen?: () => void;
 }) {
   const t = useT();
   const tf = useTf();
@@ -46,14 +49,17 @@ export function Coin({
     : `${formatValue(coin.id, coin.value, lang)} / ${formatValue(coin.id, need, lang)}`;
   // a small one (the message in the corner) only shows its face
   const still = size === "sm";
+  // a tier reached and not looked at yet
+  const fresh = !!coin.fresh && !still && !!onSeen;
 
   // the ring: r 47 of a 100 box
   const ring = 2 * Math.PI * 47;
 
   return (
     <div
+      onMouseEnter={fresh ? onSeen : undefined}
       className={cn(
-        "ach-slot flex flex-col items-center text-center",
+        "ach-slot relative flex flex-col items-center text-center",
         size === "lg" ? "w-52" : size === "sm" ? "w-auto" : "w-36",
       )}
     >
@@ -69,6 +75,12 @@ export function Coin({
         onClick={() => !hidden && !still && setTurned((v) => !v)}
         className="ach-coin relative"
       >
+        {/* reached (or a tier up) and not looked at yet: goes with the mouse on it */}
+        {fresh && (
+          <span className="new-badge pointer-events-none absolute -right-1 -top-1 z-10 px-1.5 py-0.5 text-[10px] font-bold uppercase">
+            {t("New")}
+          </span>
+        )}
         {/* how far to the next tier */}
         {!maxed && !hidden && !still && (
           <svg className="ach-ring pointer-events-none absolute" viewBox="0 0 100 100" aria-hidden>

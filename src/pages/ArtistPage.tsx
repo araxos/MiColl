@@ -2310,7 +2310,7 @@ function YearSection({
           >
             {monthPeriods.length > 0 && (
               <div
-                // half-width tracks: a month spans 2 (stays monthSize wide), a break 1.
+                // half-width tracks: a month spans 2 (stays monthSize wide), a break too.
                 // dense fills the gaps
                 style={{
                   gridTemplateColumns: `repeat(auto-fill, ${Math.max(56, Math.round((monthSize - gutter) / 2))}px)`,
@@ -2321,7 +2321,7 @@ function YearSection({
               >
                 {tiles.map((tile) => {
                   const m = "month" in tile ? tile.month : tile.shown[0];
-                  // a break is always slim, also over several months
+                  // a break is a month card's size, also over several months
                   const card =
                     "month" in tile ? null : (
                       <BreakCard
@@ -2338,7 +2338,7 @@ function YearSection({
                     key={m.id}
                     // single-cell grid stretches the card to fill the cell
                     className="grid"
-                    style={{ gridColumn: "month" in tile ? "span 2" : "span 1" }}
+                    style={{ gridColumn: "span 2" }}
                   >
                     {canDrag ? (
                       <div

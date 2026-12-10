@@ -160,7 +160,23 @@ fn remember_held(conn: &Connection, key: Option<[u8; 32]>) -> rusqlite::Result<(
 /// After a rescan: what hangs on pictures that are gone goes to the picture with the same
 /// fingerprint (see the rules at the top). Returns the moves as (old path, new path); they
 /// are done already and in the history.
+/// reattach over the whole library (the tests; the app passes a scope or the full
+/// rescan's None with its Stop).
+#[cfg(test)]
 pub fn reattach(conn: &Connection, key: Option<[u8; 32]>) -> rusqlite::Result<Vec<(String, String)>> {
+    reattach_in(conn, key, None, &|| false)
+}
+
+/// reattach inside these folders only: the pictures gone there and the pictures there
+/// they may have become (a month's rescan doesn't read the whole library's files). stop:
+/// asked between the files, what was found by then is kept.
+pub fn reattach_in(
+    conn: &Connection,
+    key: Option<[u8; 32]>,
+    scope: Option<&[String]>,
+    stop: &dyn Fn() -> bool,
+) -> rusqlite::Result<Vec<(String, String)>> {
+    let inside = |p: &str| crate::db::in_scope(p, scope);
     // (the prints are noted in the background, not here: the rescan holds the DB, and the
     // first time there may be thousands of files to read)
     // gone: something hangs on it, it isn't on the disk but its drive is, and it's not
@@ -177,7 +193,8 @@ pub fn reattach(conn: &Connection, key: Option<[u8; 32]>) -> rusqlite::Result<Ve
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
-    let gone: Vec<(String, i64, String)> = gone.into_iter().filter(|(p, _, _)| is_gone(Path::new(p))).collect();
+    let gone: Vec<(String, i64, String)> =
+        gone.into_iter().filter(|(p, _, _)| inside(p) && is_gone(Path::new(p))).collect();
     if gone.is_empty() {
         return Ok(Vec::new());
     }
@@ -193,12 +210,17 @@ pub fn reattach(conn: &Connection, key: Option<[u8; 32]>) -> rusqlite::Result<Ve
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)))?;
         for row in rows {
             let (p, size) = row?;
-            free.entry(size).or_default().push(p);
+            if inside(&p) {
+                free.entry(size).or_default().push(p);
+            }
         }
     }
     // an unknown size is asked of the disk once (the plain size, like the prints)
     if let Some(unknown) = free.remove(&None) {
         for p in unknown {
+            if stop() {
+                return Ok(Vec::new());
+            }
             if let Some(len) = crate::crypto::plain_len(Path::new(&p)) {
                 free.entry(Some(len as i64)).or_default().push(p);
             }
@@ -208,6 +230,9 @@ pub fn reattach(conn: &Connection, key: Option<[u8; 32]>) -> rusqlite::Result<Ve
     let overhead = crate::crypto::OVERHEAD as i64;
     let mut moves = Vec::new();
     for (old, size, hash) in &gone {
+        if stop() {
+            break;
+        }
         if twice[&(*size, hash.as_str())] > 1 {
             continue;
         }
@@ -352,6 +377,35 @@ mod tests {
         crate::crypto::encrypt_file_in_place(&dek, &p).unwrap();
         assert_eq!(of_file(&p, None), None, "locked: no print");
         assert_eq!(of_file(&p, Some(dek.raw())), Some(plain));
+    }
+
+    /// A month's rescan only looks inside its folders: a picture moved within them gets
+    /// its things back, one gone elsewhere waits for a scan of its place; Stop stops.
+    #[test]
+    fn a_rescan_only_looks_where_it_scanned() {
+        let conn = fresh();
+        let d = dir("scoped");
+        let month = d.join("03");
+        let reward = month.join("Backstage");
+        let z1 = reward.join("Z1");
+        std::fs::create_dir_all(&z1).unwrap();
+        let a = z1.join("a.jpg");
+        picture(&a, 120_000, 1);
+        index(&conn, &[&a]);
+        hang_on(&conn, &a);
+        let db: crate::db::Db = std::sync::Mutex::new(conn);
+        assert_eq!(remember(&db, None), 1);
+        let conn = db.into_inner().unwrap();
+        // in the Explorer: out of Z1 into the reward's folder, Z1 deleted
+        let b = reward.join("a.jpg");
+        std::fs::rename(&a, &b).unwrap();
+        std::fs::remove_dir(&z1).unwrap();
+        index(&conn, &[&a, &b]);
+        let other_month = vec![d.join("04").to_string_lossy().into_owned()];
+        assert!(reattach_in(&conn, None, Some(&other_month), &|| false).unwrap().is_empty(), "another month's scan");
+        assert!(reattach_in(&conn, None, Some(&[month.to_string_lossy().into_owned()]), &|| true).unwrap().is_empty(), "stopped");
+        let moves = reattach_in(&conn, None, Some(&[month.to_string_lossy().into_owned()]), &|| false).unwrap();
+        assert_eq!(moves, vec![(a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned())]);
     }
 
     /// Renamed and moved in the Explorer, then a rescan: everything is back on it.
