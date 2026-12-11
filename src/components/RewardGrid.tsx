@@ -38,8 +38,9 @@ import { isVirtualMonthId, type Artist, type Reward } from "@/types";
 import { CollabPicker } from "@/components/CollabPicker";
 import { TierDialog } from "@/components/TierDialog";
 import { creatorTiers, sortByTier } from "@/lib/tier";
+import { setTierSort, useTierSort } from "@/lib/tierSort";
 import { accessLabel, accessMenu, type Access } from "@/lib/access";
-import { CircleDollarSign } from "lucide-react";
+import { ArrowDownWideNarrow, CircleDollarSign } from "lucide-react";
 import { TileGate } from "@/components/TileGate";
 
 const MEDIA_EXTS = [
@@ -130,8 +131,10 @@ export function RewardGrid({
   }, [artists]);
   // everything below (selection ranges, the viewer, menus) uses this order: tiers in the
   // creator's order for the platform (Details → Tiers), else numbered ones up from Tier 1,
-  // extras at the end
+  // extras at the end. Settings can turn the tier part off (the order they have stays)
+  const tierSort = useTierSort();
   const items = useMemo(() => {
+    if (!tierSort) return extrasLast(itemsIn);
     const orders = new Map<string, string[]>();
     const orderOf = (it: Item) => {
       const o = owners.get(it.reward.id);
@@ -142,7 +145,7 @@ export function RewardGrid({
       return order;
     };
     return extrasLast(sortByTier(itemsIn, (it) => it.reward.tier, orderOf));
-  }, [itemsIn, owners]);
+  }, [itemsIn, owners, tierSort]);
   const {
     openMenu,
     reveal,
@@ -862,6 +865,25 @@ export function RewardGrid({
   /** The rewards a menu action on `r` goes to: the selection when it's part of one. */
   const groupIds = (r: Reward) => (selectMode && selected.has(r.id) && selected.size > 1 ? [...selected] : [r.id]);
 
+  // right-click on a tile's tier tag: the tier sorting on/off, and the tier itself
+  const tierMenu = (e: React.MouseEvent, r: Reward) => {
+    openMenu(e, [
+      {
+        label: tierSort ? t("Stop sorting by tier") : t("Sort by tier"),
+        icon: <ArrowDownWideNarrow className="h-4 w-4" />,
+        onClick: () => setTierSort(!tierSort),
+      },
+      ...(backed && !r.collabFrom
+        ? [
+            {
+              label: r.tier && !r.tierInherited ? t("Change tier…") : t("Set tier…"),
+              icon: <Layers className="h-4 w-4" />,
+              onClick: () => openTier(groupIds(r)),
+            },
+          ]
+        : []),
+    ]);
+  };
   const rewardMenu = (e: React.MouseEvent, r: Reward, monthId: string) => {
     const srcs = rewardSrcs(r);
     // displayPath = the picture you see in MiColl (active version)
@@ -1509,6 +1531,7 @@ export function RewardGrid({
               onOpen={() => openReward(reward, monthId)}
               onAdd={backed && !borrowed ? () => void addToReward(reward) : undefined}
               onContextMenu={(e) => rewardMenu(e, reward, monthId)}
+              onTierMenu={(e) => tierMenu(e, reward)}
               isNew={!!reward.fresh}
             />
             {selectMode && !borrowed && (

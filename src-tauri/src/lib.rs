@@ -1511,6 +1511,33 @@ fn add_named_card(
     let Some(word) = indexer::custom_word(Some(&name)) else {
         return Err("Enter a name (not “Misc”).".into());
     };
+    // "01" / "1" … "12" in a real year: a real month, made empty (its missing rewards are
+    // added there); not a named card
+    let as_month = Some(word.trim())
+        .filter(|w| w.len() <= 2 && w.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|w| w.parse::<i64>().ok())
+        .filter(|m| (1..=12).contains(m));
+    if let (Some(m), Some(y)) = (as_month, year.filter(|y| db::real_year(&y.to_string()).is_some())) {
+        let (artist, _) = db::artist_info(&conn, artist_id).map_err(map_err)?.ok_or("Creator not found.")?;
+        if db::named_cards_artist(&conn, &artist, plat).map_err(map_err)?.is_none() {
+            return Err("Month cards are for monthly platforms.".into());
+        }
+        let key = indexer::period_key(&artist, plat, Some(y), Some(m), None);
+        if db::period_id_by_key(&conn, &key).map_err(map_err)?.is_some() {
+            return Err(format!("{m:02} is already there."));
+        }
+        let id = ensure_period_in(&conn, artist_id, plat, Some(y), Some(m), None)?;
+        conn.execute("UPDATE periods SET kept = 1 WHERE id = ?1", [id]).map_err(map_err)?;
+        // its folder next to the year's other months
+        if let Some(dir) = artist_dir_on_disk(&conn, artist_id, &artist) {
+            let dir = dir.join(organize::sanitize(plat.unwrap_or("Unsorted"))).join(y.to_string()).join(format!("{m:02}"));
+            if std::fs::create_dir_all(&dir).is_ok() {
+                allow_asset_dir(&app, &dir.to_string_lossy());
+            }
+        }
+        db::checkpoint(&conn);
+        return Ok(id);
+    }
     // a rescan would read these as a month or a year
     if db::real_month(&word).is_some() || db::real_year(&word).is_some() {
         return Err(format!("“{word}” looks like a date, pick another name."));
@@ -15225,6 +15252,79 @@ mod upscale_tests {
 
 #[cfg(test)]
 mod wm_app_probe {
+    /// before over after around the boxes, half size
+    fn probe_out(dir: &std::path::Path, n: &str, im: &super::WmImage, out: &image::RgbaImage, tag: &str) {
+        let (w, h) = out.dimensions();
+        let bx0 = im.own.iter().map(|h| h.bbox.0).min().unwrap().saturating_sub(120);
+        let by0 = im.own.iter().map(|h| h.bbox.1).min().unwrap().saturating_sub(120);
+        let bx1 = (im.own.iter().map(|h| h.bbox.2).max().unwrap() + 120).min(w - 1);
+        let by1 = (im.own.iter().map(|h| h.bbox.3).max().unwrap() + 120).min(h - 1);
+        let (cw, ch) = (bx1 - bx0 + 1, by1 - by0 + 1);
+        let orig = image::open(&im.orig).unwrap().to_rgba8();
+        let mut both = image::RgbaImage::new(cw, ch * 2);
+        image::imageops::overlay(&mut both, &image::imageops::crop_imm(&orig, bx0, by0, cw, ch).to_image(), 0, 0);
+        image::imageops::overlay(&mut both, &image::imageops::crop_imm(out, bx0, by0, cw, ch).to_image(), 0, ch as i64);
+        let small = image::imageops::resize(&both, cw / 2, ch, image::imageops::FilterType::Triangle);
+        small.save(dir.join("out").join(format!("{tag}_{n}.png"))).unwrap();
+    }
+
+    /// Mode B like the window: WM_APP = folder with orig/, WM_APPDATA, WM_MARK =
+    /// "file,x,y,w,h" (the frame). Writes out/mark_<name>.png.
+    #[test]
+    #[ignore]
+    fn wm_mark_flow() {
+        let Ok(dir) = std::env::var("WM_APP") else { return };
+        let Ok(spec) = std::env::var("WM_MARK") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let ad = std::path::PathBuf::from(std::env::var("WM_APPDATA").unwrap());
+        let only: Vec<String> = std::env::var("WM_ONLY").map(|v| v.split(',').map(String::from).collect()).unwrap_or_default();
+        let parts: Vec<&str> = spec.split(',').collect();
+        let (fname, x, y, fw, fh): (String, u32, u32, u32, u32) =
+            (parts[0].into(), parts[1].parse().unwrap(), parts[2].parse().unwrap(), parts[3].parse().unwrap(), parts[4].parse().unwrap());
+        let mut names: Vec<String> = std::fs::read_dir(dir.join("orig")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        let pics: Vec<String> = names.iter().map(|n| dir.join("orig").join(n).to_string_lossy().into_owned()).collect();
+        let own_i = names.iter().position(|n| *n == fname).unwrap();
+        let own_img = image::open(&pics[own_i]).unwrap().to_rgba8();
+        let (mask, stroke) = crate::wm_motif::mark_in_box(&own_img, x, y, fw, fh).expect("no mark");
+        let motif = crate::wm_motif::motif_from_mask(&mask, stroke, own_img.width(), own_img.height()).unwrap();
+        let (bx, by, _, _) = crate::edit::mask_bbox(&mask).unwrap();
+        let own_spot = crate::wm_motif::Spot {
+            cx: (x + bx) as f32 + motif.mask.width() as f32 / 2.0,
+            cy: (y + by) as f32 + motif.mask.height() as f32 / 2.0,
+            scale: 1.0,
+            angle: 0.0,
+        };
+        let own_hit = crate::wm_motif::own_hit(&mask, x, y, stroke, own_img.width(), own_img.height()).unwrap();
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        image::DynamicImage::ImageLuma8(mask.clone()).save(dir.join("out").join("mark_mask.png")).unwrap();
+        eprintln!("stroke {stroke} motif {}x{}", motif.mask.width(), motif.mask.height());
+        drop(own_img);
+        let t = std::time::Instant::now();
+        let (found, layer) = crate::wm_layer::hunt(
+            pics.len(),
+            &|i| image::open(&pics[i]).ok().map(|x| x.to_rgba8()),
+            &motif,
+            Some((own_i, own_spot, own_hit)),
+            true,
+            &|| false,
+            &|_, _, _| {},
+        );
+        eprintln!("hunt {:?} layer {}", t.elapsed(), layer.is_some());
+        let layer = layer.map(std::sync::Arc::new);
+        for ((n, p), f) in names.iter().zip(&pics).zip(found) {
+            let Some(f) = f else { eprintln!("{n}: missed"); continue };
+            eprintln!("{n}: scale {:.3} angle {:.2} unsure {} box {:?}", f.spot.scale, f.spot.angle, f.unsure, f.hit.bbox);
+            if !only.is_empty() && !only.contains(n) { continue; }
+            let im = super::WmImage {
+                id: 0, shown: p.clone(), orig: p.clone(), own: vec![f.hit], stroke: Some(stroke * f.spot.scale),
+                spot: Some(f.spot), layer: layer.clone(), guessed: false, unsure: f.unsure, before: None, made: None,
+            };
+            let (_, out, _, _) = super::wm_clean(&ad, &im, None, &|| false).unwrap();
+            probe_out(&dir, n, &im, &out, "mark");
+        }
+    }
+
     /// Mode A like the window does it: WM_APP = folder with orig/, WM_APPDATA = app data
     /// (LaMa), WM_CORNERS = "br" etc. Writes out/after_<name>.png (bottom strip).
     #[test]
@@ -15249,9 +15349,7 @@ mod wm_app_probe {
             if im.own.is_empty() { continue; }
             let (bytes, _) = super::wm_clean_file(&ad, im, None, &|| false).unwrap();
             let out = image::load_from_memory(&bytes).unwrap().to_rgba8();
-            let (w, h) = out.dimensions();
-            let (cx, cy) = (w.saturating_sub(1400), h.saturating_sub(200));
-            image::imageops::crop_imm(&out, cx, cy, w - cx, h - cy).to_image().save(dir.join("out").join(format!("app_{n}.png"))).unwrap();
+            probe_out(&dir, n, im, &out, "app");
         }
     }
 }

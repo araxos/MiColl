@@ -110,6 +110,7 @@ import { getHideNames, setHideNames } from "@/lib/hideNames";
 import { getViewerStartsInGrid, setViewerStartsInGrid } from "@/lib/viewerStart";
 import { getCardPlus, setCardPlus } from "@/lib/cardPlus";
 import { getCardMeta, setCardMeta } from "@/lib/cardMeta";
+import { getTierSort, setTierSort } from "@/lib/tierSort";
 import { getShowHidden, setShowHidden } from "@/lib/showHidden";
 import { getWindowButtons, setWindowButtons } from "@/lib/windowButtons";
 import { getStripCreator, setStripCreator } from "@/lib/stripCreator";
@@ -603,6 +604,11 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
   const toggleHidePlus = (hide: boolean) => {
     setCardPlusOn(!hide);
     setCardPlus(!hide);
+  };
+  const [tierSort, setTierSortOn] = useState(getTierSort);
+  const toggleTierSort = (on: boolean) => {
+    setTierSortOn(on);
+    setTierSort(on);
   };
   const [cardMeta, setCardMetaOn] = useState(getCardMeta);
   const toggleCardMeta = (on: boolean) => {
@@ -2155,6 +2161,17 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
             </p>
           </div>
           <Toggle checked={cardMeta} onChange={toggleCardMeta} />
+        </div>
+        <div className={cn("mt-3 flex items-center justify-between gap-3", cardInner)}>
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-zinc-100">{t("Sort rewards by tier")}</h2>
+            <p className="settings-desc mt-0.5 text-sm text-zinc-400">
+              {t(
+                "Rewards with a tier move to the front of their month, in the creator’s tier order. Turn it off to keep them in the order they have.",
+              )}
+            </p>
+          </div>
+          <Toggle checked={tierSort} onChange={toggleTierSort} />
         </div>
         <div className={cn("mt-3 flex items-center justify-between gap-3", cardInner)}>
           <div className="min-w-0">

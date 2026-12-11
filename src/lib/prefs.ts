@@ -38,6 +38,7 @@ const SYNCED = [
   "micoll.cardPlus",
   "micoll.backupMode",
   "micoll.cardMeta",
+  "micoll.tierSort",
   "micoll.stripCreator",
   "micoll.showHidden",
   "micoll.wishlistButton",

@@ -40,6 +40,7 @@ import { customMonthNames, customYearNames, uniqueNames } from "@/lib/customOrde
 import { ImportPreviewDialog, type PreviewReward } from "@/components/ImportPreviewDialog";
 import { noteImportReview, useInboxWaiting } from "@/components/InboxWatcher";
 import { creatorTiers, platformKey } from "@/lib/tier";
+import { numbered, numberingOf, parseNumbered, type Numbering } from "@/lib/rewardNumbering";
 import { useActions } from "@/actions";
 import { useAccent } from "@/lib/theme";
 import { ImportProgress, type ImportStep, type ImportSub } from "@/components/ImportProgress";
@@ -523,6 +524,7 @@ export function ImportReviewTree({
       }
     }
     seedPeriods(initial, styleOfCreator);
+    numberIntoMonths(initial, styleOfCreator);
     return initial;
   });
 
@@ -593,6 +595,55 @@ export function ImportReviewTree({
         row.month = "";
         row.num = "";
       }
+    }
+  }
+
+  /** The library's period a row goes into, when it's there already. */
+  function existingMonth(row: DraftRow, style: ReleaseStyle): Month | null {
+    const a = artists.find((x) => normName(x.name) === normName(row.creator));
+    const plat = row.platform === MISC ? MISC_PLATFORM : row.platform && row.platform !== UNSORTED ? row.platform : null;
+    const p = plat ? a?.platforms.find((x) => x.name.trim().toLowerCase() === plat.trim().toLowerCase()) : undefined;
+    if (!p) return null;
+    const same = (a: string | null | undefined, b: string) => !!b.trim() && (a ?? "").trim().toLowerCase() === b.trim().toLowerCase();
+    return (
+      p.months.find((m) => {
+        if (style === "monthly")
+          return !!row.year && !!row.month && m.year === Number(row.year) && m.month === Number(row.month);
+        if (style === "numbered") return !!row.num && m.number === Number(row.num);
+        if (style === "custom") return same(m.yearName, row.year) && same(m.plainLabel ?? m.label, row.month);
+        return false;
+      }) ?? null
+    );
+  }
+
+  /**
+   * Rewards going into a month whose rewards are numbered ("01. Beach" … "05. Rain") get
+   * the next number in front, in the same style ("06. <name>"), several in the list's
+   * order. Names that start with a number already stay as they are (and count). The
+   * reset button by the name brings back the plain folder name.
+   */
+  function numberIntoMonths(list: DraftRow[], styleOf: Map<string, ReleaseStyle>) {
+    const into = (row: DraftRow) =>
+      row.mergedInto || row.root ? null : existingMonth(row, styleOf.get(normName(row.creator)) ?? "monthly");
+    const formats = new Map<string, Numbering | null>();
+    const formatOf = (m: Month) => {
+      if (!formats.has(m.id)) formats.set(m.id, numberingOf(m.rewards.map((r) => r.title)));
+      return formats.get(m.id) ?? null;
+    };
+    // numbers this import brings itself come first
+    for (const row of list) {
+      const own = parseNumbered(row.title);
+      const m = own && into(row);
+      const f = m && formatOf(m);
+      if (own && f) f.next = Math.max(f.next, own.n + 1);
+    }
+    for (const row of list) {
+      if (!row.title.trim() || parseNumbered(row.title)) continue;
+      const m = into(row);
+      const f = m && formatOf(m);
+      if (!f) continue;
+      row.title = numbered(row.title, f.next, f);
+      f.next++;
     }
   }
 

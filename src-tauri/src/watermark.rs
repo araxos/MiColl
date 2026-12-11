@@ -164,13 +164,159 @@ pub fn find_text(img: &RgbaImage, corner: Corner, strength: f32) -> Option<Hit> 
     }
     let (line, _, light) = best?;
     let (lx0, ly0, lx1, ly1) = crate::edit::mask_bbox(&line)?;
-    let (lx0, ly0, lx1, ly1) = (lx0 + r.x, ly0 + r.y, lx1 + r.x, ly1 + r.y);
+    let main = (lx0 + r.x, ly0 + r.y, lx1 + r.x, ly1 + r.y);
+    let lh = main.3 - main.1 + 1;
+    // 1b. more lines stacked on it (a block of links, a name over a URL): above and below,
+    // past the corner too, as long as they keep coming
+    let mut lines = vec![main];
+    for up in [true, false] {
+        let mut at = main;
+        while lines.len() < MAX_LINES {
+            match next_line(&small, at, lh, up, light, thrs[light as usize]) {
+                Some(l) => {
+                    lines.push(l);
+                    at = l;
+                }
+                None => break,
+            }
+        }
+    }
+    // 2./3. each line followed along its row, its letters with their soft edge, all of
+    // them on one canvas (the size of the small copy)
+    let mut canvas = vec![false; (sw * sh) as usize];
+    let (mut ux0, mut uy0, mut ux1, mut uy1) = (u32::MAX, u32::MAX, 0u32, 0u32);
+    let (mut contrast, mut weight) = (0f32, 0f32);
+    for (i, l) in lines.iter().enumerate() {
+        let Some(fl) = follow_line(&small, *l, light, &thrs) else {
+            if i == 0 {
+                return None;
+            }
+            continue;
+        };
+        let bw = sw;
+        for (at, v) in fl.sm.iter().enumerate() {
+            if *v > 0 {
+                canvas[((fl.by0 + at as u32 / bw) * sw + at as u32 % bw) as usize] = true;
+            }
+        }
+        ux0 = ux0.min(fl.ex0);
+        ux1 = ux1.max(fl.ex1);
+        uy0 = uy0.min(fl.by0);
+        uy1 = uy1.max(fl.by1);
+        let len = (fl.ex1 - fl.ex0 + 1) as f32;
+        contrast += fl.contrast * len;
+        weight += len;
+    }
+    let contrast = contrast / weight.max(1.0);
+    // back to full size, grown with the letter height (soft edge, shadow)
+    let inv = 1.0 / f;
+    let fy0 = ((uy0 as f32) * inv).floor() as u32;
+    let fy1 = (((uy1 + 1) as f32 * inv).ceil() as u32).min(h);
+    let fx0 = ((ux0 as f32) * inv).floor().max(0.0) as u32;
+    let fx1 = (((ux1 + 1) as f32 * inv).ceil() as u32).min(w);
+    // a couple of px around the strokes, so the soft edge goes too
+    let grow = (((lh as f32) * inv * 0.06).round() as i32).clamp(2, 4);
+    let pad = grow as u32 + 2;
+    let rx0 = fx0.saturating_sub(pad);
+    let ry0 = fy0.saturating_sub(pad);
+    let rx1 = (fx1 + pad).min(w);
+    let ry1 = (fy1 + pad).min(h);
+    let (rw, rh) = (rx1 - rx0, ry1 - ry0);
+    let mut mask = GrayImage::new(rw, rh);
+    for y in 0..rh {
+        for x in 0..rw {
+            let bx = (((rx0 + x) as f32 + 0.5) * f) as u32;
+            let by = (((ry0 + y) as f32 + 0.5) * f) as u32;
+            if bx >= sw || by >= sh {
+                continue;
+            }
+            if canvas[(by * sw + bx) as usize] {
+                mask.put_pixel(x, y, Luma([255]));
+            }
+        }
+    }
+    let mask = crate::edit::dilate_mask(&mask, grow);
+    let (mx0, my0, mx1, my1) = crate::edit::mask_bbox(&mask)?;
+    Some(Hit {
+        region: Rect { x: rx0, y: ry0, w: rw, h: rh },
+        mask,
+        bbox: (rx0 + mx0, ry0 + my0, rx0 + mx1, ry0 + my1),
+        contrast,
+    })
+}
+
+/// At most this many lines are taken as one block.
+const MAX_LINES: usize = 6;
+
+/// The next line of a block of text, above (up) or below the line at (x0, y0, x1, y1)
+/// (small copy): a line of text (text_line) with letters of about the same height, a
+/// line's spacing away, under or over the same stretch. thr = the corner's stroke
+/// threshold (a touch fainter is taken: it's next to sure text).
+fn next_line(small: &RgbaImage, at: (u32, u32, u32, u32), lh: u32, up: bool, light: bool, thr: f32) -> Option<(u32, u32, u32, u32)> {
+    let (sw, sh) = small.dimensions();
+    let lhf = lh as f32;
+    // from a quarter of a line away, 2.4 lines deep
+    let (y0, y1) = if up {
+        let y1 = at.1 as i64 - (lhf * 0.25).ceil() as i64;
+        (y1 - (lhf * 2.4) as i64, y1)
+    } else {
+        let y0 = at.3 as i64 + (lhf * 0.25).ceil() as i64;
+        (y0, y0 + (lhf * 2.4) as i64)
+    };
+    let (y0, y1) = (y0.max(0), y1.min(sh as i64 - 1));
+    if y1 - y0 < (lhf * 1.2) as i64 {
+        return None;
+    }
+    let (y0, y1) = (y0 as u32, y1 as u32);
+    let x0 = at.0.saturating_sub(lh * 3);
+    let x1 = (at.2 + lh * 3).min(sw - 1);
+    let crop = image::imageops::crop_imm(small, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image();
+    let map = stroke_map(&crop, light);
+    let mut strong = GrayImage::new(crop.width(), crop.height());
+    let mut on = 0usize;
+    for (i, v) in map.iter().enumerate() {
+        if *v as f32 > thr * 0.85 {
+            strong.put_pixel(i as u32 % crop.width(), i as u32 / crop.width(), Luma([255]));
+            on += 1;
+        }
+    }
+    if on < 12 || on * 2 > map.len() {
+        return None;
+    }
+    let line = text_line(&strong)?;
+    let (a0, b0, a1, b1) = crate::edit::mask_bbox(&line)?;
+    let (a0, b0, a1, b1) = (a0 + x0, b0 + y0, a1 + x0, b1 + y0);
+    let lh2 = (b1 - b0 + 1) as f32;
+    // letters of about the same size, under or over the same stretch (aligned left,
+    // right or in the middle, they overlap)
+    let same = lh2 >= lhf * 0.55 && lh2 <= lhf * 1.6;
+    let overlap = a1.min(at.2) as i64 - a0.max(at.0) as i64;
+    let shorter = (a1 - a0).min(at.2 - at.0) as i64;
+    (same && overlap * 5 >= shorter * 2).then_some((a0, b0, a1, b1))
+}
+
+/// One line followed along its row (band coordinates: the small copy's rows by0..=by1).
+struct Followed {
+    by0: u32,
+    by1: u32,
+    /// Its letters with their soft edge, the band's size (the small copy's width).
+    sm: Vec<i32>,
+    ex0: u32,
+    ex1: u32,
+    contrast: f32,
+}
+
+/// A line found at (lx0, ly0, lx1, ly1) (small copy) followed along its row over the
+/// whole width, fainter letters included, then only its letters (like a careful brush:
+/// the background between them stays as it is) with their soft edge. thrs = the corner's
+/// stroke thresholds (dark, light).
+fn follow_line(small: &RgbaImage, (lx0, ly0, lx1, ly1): (u32, u32, u32, u32), light: bool, thrs: &[f32; 2]) -> Option<Followed> {
+    let (sw, sh) = small.dimensions();
     let lh = ly1 - ly0 + 1;
-    // 2. follow it along its row over the whole width, fainter letters included
     let by0 = ly0.saturating_sub(lh / 2);
     // a bit more below than above: the tails of j, g, y
     let by1 = (ly1 + lh * 3 / 4).min(sh - 1);
-    let band = image::imageops::crop_imm(&small, 0, by0, sw, by1 - by0 + 1).to_image();
+    let band = image::imageops::crop_imm(small, 0, by0, sw, by1 - by0 + 1).to_image();
     let (bw, bh) = band.dimensions();
     // light and dark pieces both: along one line the text can be lighter than one
     // background and darker than the next (grey over dark wood, then over a white wall)
@@ -287,41 +433,7 @@ pub fn find_text(img: &RgbaImage, corner: Corner, strength: f32) -> Option<Hit> 
             }
         }
     }
-    // back to full size, grown with the letter height (soft edge, shadow)
-    let inv = 1.0 / f;
-    let fy0 = ((by0 as f32) * inv).floor() as u32;
-    let fy1 = (((by1 + 1) as f32 * inv).ceil() as u32).min(h);
-    let fx0 = ((ex0 as f32) * inv).floor().max(0.0) as u32;
-    let fx1 = (((ex1 + 1) as f32 * inv).ceil() as u32).min(w);
-    // a couple of px around the strokes, so the soft edge goes too
-    let grow = (((lh as f32) * inv * 0.06).round() as i32).clamp(2, 4);
-    let pad = grow as u32 + 2;
-    let rx0 = fx0.saturating_sub(pad);
-    let ry0 = fy0.saturating_sub(pad);
-    let rx1 = (fx1 + pad).min(w);
-    let ry1 = (fy1 + pad).min(h);
-    let (rw, rh) = (rx1 - rx0, ry1 - ry0);
-    let mut mask = GrayImage::new(rw, rh);
-    for y in 0..rh {
-        for x in 0..rw {
-            let bx = (((rx0 + x) as f32 + 0.5) * f) as u32;
-            let byy = (((ry0 + y) as f32 + 0.5) * f) as i64 - by0 as i64;
-            if bx >= bw || byy < 0 || byy >= bh as i64 {
-                continue;
-            }
-            if sm[(byy as u32 * bw + bx) as usize] > 0 {
-                mask.put_pixel(x, y, Luma([255]));
-            }
-        }
-    }
-    let mask = crate::edit::dilate_mask(&mask, grow);
-    let (mx0, my0, mx1, my1) = crate::edit::mask_bbox(&mask)?;
-    Some(Hit {
-        region: Rect { x: rx0, y: ry0, w: rw, h: rh },
-        mask,
-        bbox: (rx0 + mx0, ry0 + my0, rx0 + mx1, ry0 + my1),
-        contrast,
-    })
+    Some(Followed { by0, by1, sm, ex0, ex1, contrast })
 }
 
 /// 8-connected pieces of a mask: a label per pixel (0 = off, else index + 1) and the pieces.

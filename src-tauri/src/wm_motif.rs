@@ -1018,8 +1018,11 @@ pub fn find_motif(img: &RgbaImage, m: &Motif, turn: bool, stop: &dyn Fn() -> boo
     let side = m.mask.width().max(m.mask.height()) as f32;
     // the same mark on a bigger picture is likely bigger too
     let k0 = ((w as f32 * h as f32) / (m.ref_w as f32 * m.ref_h as f32)).sqrt();
-    let scales: Vec<f32> =
-        std::iter::successors(Some(0.5f32), |s| Some(s * 1.07)).take_while(|s| *s <= 2.001).map(|s| s * k0).collect();
+    // in steps of 7 % from the framed size (most pictures carry it at that very size)
+    let mut scales: Vec<f32> = std::iter::successors(Some(1.0f32), |s| Some(s / 1.07)).take_while(|s| *s >= 0.499).collect();
+    scales.reverse();
+    scales.extend(std::iter::successors(Some(1.07f32), |s| Some(s * 1.07)).take_while(|s| *s <= 2.001));
+    let scales: Vec<f32> = scales.into_iter().map(|s| s * k0).collect();
     // 1. coarse: the mark ~22 px across at its smallest (an outline needs more)
     let f0 = (if m.wide >= BOLD { 36.0 } else { 22.0 } / (side * scales[0])).min(1.0);
     let far = view(img, (0, 0, w, h), f0, m, true);
@@ -1088,6 +1091,39 @@ pub fn find_motif(img: &RgbaImage, m: &Motif, turn: bool, stop: &dyn Fn() -> boo
     let best = best?;
     // 3. full size: a few px around, a touch of size
     let fine = refine(img, &mark, 1.0, &best, (2.0 / f1).max(3.0), &[0.99, 1.0, 1.01], false).unwrap_or(best);
+    // to a pixel at its ends: its size once more in small steps (1 % off on a long
+    // line is a ghost of its first and last letters left over). The coarse copy can be
+    // far off (a long thin mark looks alike at 85 % and 100 % there): again from where
+    // it lands, as long as it keeps moving
+    let mut fine = fine;
+    for _ in 0..4 {
+        let about = Spot {
+            cx: fine.x + mark.mask.width() as f32 * fine.scale / 2.0,
+            cy: fine.y + mark.mask.height() as f32 * fine.scale / 2.0,
+            scale: fine.scale,
+            angle: 0.0,
+        };
+        let Some(next) = at_spot(img, &mark, &about).and_then(|s| {
+            let p = Place {
+                x: s.cx - (mark.mask.width() as f32 * s.scale).round() / 2.0,
+                y: s.cy - (mark.mask.height() as f32 * s.scale).round() / 2.0,
+                scale: s.scale,
+                score: 0.0,
+            };
+            refine(img, &mark, 1.0, &p, 1.0, &[1.0], false)
+        }) else {
+            break;
+        };
+        // (within the sizes looked for)
+        if next.score < fine.score || next.scale < scales[0] * 0.97 || next.scale > scales[scales.len() - 1] * 1.03 {
+            break;
+        }
+        let moved = (next.scale / fine.scale - 1.0).abs() > 0.004;
+        fine = next;
+        if !moved {
+            break;
+        }
+    }
     let (tw, th) = (
         ((mark.mask.width() as f32 * fine.scale).round() as u32).max(1),
         ((mark.mask.height() as f32 * fine.scale).round() as u32).max(1),
@@ -1466,3 +1502,4 @@ mod tests {
         }
     }
 }
+

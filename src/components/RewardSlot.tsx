@@ -16,6 +16,7 @@ export function RewardSlot({
   onOpen,
   onAdd,
   onContextMenu,
+  onTierMenu,
   isNew,
   aspect = "aspect-square",
   layoutKey,
@@ -26,6 +27,8 @@ export function RewardSlot({
   /** Fill a missing reward (browse for files). */
   onAdd?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
+  /** Right-click on the tier tag (sort by tier on/off, change it). */
+  onTierMenu?: (e: React.MouseEvent) => void;
   /** Show the "new" badge. The grid decides (it knows what was opened this session). */
   isNew?: boolean;
   /** Tile shape, passed down by the grid so 200 tiles don't each subscribe. */
@@ -341,7 +344,19 @@ export function RewardSlot({
           )}
           {reward.tier ? (
             <span
-              className="min-w-0 truncate"
+              // takes the mouse for its own right-click menu; a left click still opens
+              // the reward like the card under it
+              className={cn("min-w-0 truncate", onTierMenu && "pointer-events-auto cursor-pointer")}
+              onClick={onTierMenu ? (owned ? onOpen : undefined) : undefined}
+              onContextMenu={
+                onTierMenu
+                  ? (e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onTierMenu(e);
+                    }
+                  : undefined
+              }
               title={
                 reward.tierInherited
                   ? tf("Tier: {tier} (from the month)", { tier: reward.tier })

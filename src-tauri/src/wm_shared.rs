@@ -15,8 +15,10 @@ use crate::wm_motif::blur;
 const MIN_PICTURES: usize = 4;
 /// The long side of the copy the bands are cut from.
 const EDGE: f32 = 1600.0;
-/// A band's height (share of the long side).
-const BAND: f32 = 0.085;
+/// A band's height (share of the long side): room for a block of a few lines.
+const BAND: f32 = 0.13;
+/// At most this many lines are taken as one block.
+const MAX_LINES: usize = 6;
 /// A picture has the text when its detail goes with it at least this much (agrees).
 pub const THERE: f32 = 0.22;
 
@@ -268,10 +270,100 @@ fn one_size(group: &[&Band], corner: Corner) -> Option<Shared> {
     if line.len() < 4 || ((x1 - x0) as f32) < lh * 2.5 {
         return None;
     }
+    // more lines stacked on it (a block of links, a name over a URL): rows of letters a
+    // line's spacing above or below, over the same stretch, as long as they keep coming
+    let mut line = line;
+    for up in [true, false] {
+        let (mut ax0, mut ay0, mut ax1, mut ay1) = (x0 as f32, y0 as f32, x1 as f32, y1 as f32);
+        for _ in 1..MAX_LINES {
+            let mid = |c: usize| (comps[c].y0 + comps[c].y1) as f32 / 2.0;
+            let cand: Vec<usize> = all
+                .iter()
+                .copied()
+                .filter(|c| {
+                    let q = &comps[*c];
+                    let m = mid(*c);
+                    let near = if up { m < ay0 - lh * 0.25 && m > ay0 - lh * 2.6 } else { m > ay1 + lh * 0.25 && m < ay1 + lh * 2.6 };
+                    !line.contains(c)
+                        && near
+                        && ((q.y1 - q.y0 + 1) as f32) < lh * 1.7
+                        && (q.x0 as f32) < ax1 + lh * 2.0
+                        && (q.x1 as f32) > ax0 - lh * 2.0
+                })
+                .collect();
+            // their row: where most of them are
+            let Some(row) = cand
+                .iter()
+                .map(|c| {
+                    let m = mid(*c);
+                    (m, cand.iter().filter(|o| (mid(**o) - m).abs() < lh * 0.6).map(|o| comps[*o].area as u64).sum::<u64>())
+                })
+                .max_by_key(|(_, a)| *a)
+                .map(|(m, _)| m)
+            else {
+                break;
+            };
+            let in_next = |c: usize| {
+                let q = &comps[c];
+                (mid(c) - row).abs() < lh * 0.75 && ((q.y1 - q.y0 + 1) as f32) < lh * 1.7
+            };
+            let mut next: Vec<usize> = cand.iter().copied().filter(|c| in_next(*c)).collect();
+            // along its row, over gaps between words
+            loop {
+                let nx0 = next.iter().map(|c| comps[*c].x0).min().unwrap_or(0) as f32;
+                let nx1 = next.iter().map(|c| comps[*c].x1).max().unwrap_or(0) as f32;
+                let more: Vec<usize> = all
+                    .iter()
+                    .copied()
+                    .filter(|c| {
+                        !line.contains(c)
+                            && !next.contains(c)
+                            && in_next(*c)
+                            && (comps[*c].x0 as f32) < nx1 + lh * 1.4
+                            && (comps[*c].x1 as f32) > nx0 - lh * 1.4
+                    })
+                    .collect();
+                if more.is_empty() {
+                    break;
+                }
+                next.extend(more);
+            }
+            let nx0 = next.iter().map(|c| comps[*c].x0).min().unwrap_or(0) as f32;
+            let nx1 = next.iter().map(|c| comps[*c].x1).max().unwrap_or(0) as f32;
+            let ny0 = next.iter().map(|c| comps[*c].y0).min().unwrap_or(0) as f32;
+            let ny1 = next.iter().map(|c| comps[*c].y1).max().unwrap_or(0) as f32;
+            // a word too, of letters about as high, under or over the same stretch
+            let overlap = nx1.min(ax1) - nx0.max(ax0);
+            let shorter = (nx1 - nx0).min(ax1 - ax0);
+            if next.len() < 4 || nx1 - nx0 < lh * 2.5 || ny1 - ny0 > lh * 1.8 || overlap * 5.0 < shorter * 2.0 {
+                break;
+            }
+            line.extend(next);
+            (ax0, ay0, ax1, ay1) = (nx0, ny0, nx1, ny1);
+        }
+    }
+    let x0 = line.iter().map(|c| comps[*c].x0).min()? as usize;
+    let x1 = line.iter().map(|c| comps[*c].x1).max()? as usize;
+    let y0 = line.iter().map(|c| comps[*c].y0).min()? as usize;
+    let y1 = line.iter().map(|c| comps[*c].y1).max()? as usize;
     // its letters with their soft edge
     let mut take = vec![false; n];
     for i in 0..n {
         take[i] = labels[i] > 0 && line.contains(&(labels[i] as usize - 1));
+    }
+    // the small bits between its letters: dots on i and j, commas, full stops
+    let bits: Vec<bool> = comps
+        .iter()
+        .map(|c| {
+            (c.x0 as usize) >= x0 && (c.x1 as usize) <= x1 && (c.y0 as usize) >= y0 && (c.y1 as usize) <= y1
+                && ((c.y1 - c.y0 + 1) as f32) < lh * 0.6
+                && ((c.x1 - c.x0 + 1) as f32) < lh * 0.6
+        })
+        .collect();
+    for i in 0..n {
+        if labels[i] > 0 && bits[labels[i] as usize - 1] {
+            take[i] = true;
+        }
     }
     let grown = crate::wm_motif::morph(&take, w, h, 2, false);
     let letters: Vec<bool> = (0..n).map(|i| take[i] || (grown[i] && a[i] > 0.15 * peak)).collect();

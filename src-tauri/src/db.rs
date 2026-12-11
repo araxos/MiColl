@@ -775,6 +775,9 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     let _ = conn.execute("ALTER TABLE periods ADD COLUMN tier TEXT", []);
     let _ = conn.execute("ALTER TABLE periods ADD COLUMN access TEXT", []);
     let _ = conn.execute("ALTER TABLE periods ADD COLUMN notes TEXT", []);
+    // a month made by hand while it's empty (Create card "01"): it stays while empty, its
+    // missing rewards come later
+    let _ = conn.execute("ALTER TABLE periods ADD COLUMN kept INTEGER NOT NULL DEFAULT 0", []);
     let _ = conn.execute("ALTER TABLE rewards ADD COLUMN access TEXT", []);
     let _ = conn.execute("ALTER TABLE artists ADD COLUMN updated_at TEXT", []);
     // the file's size on disk (as stored: an encrypted one with its overhead), so the
@@ -3389,6 +3392,8 @@ fn prune(conn: &Connection) -> rusqlite::Result<()> {
            AND skipped = 0
            -- a month with a note stays (the note would go with it)
            AND TRIM(COALESCE(notes, '')) = ''
+           -- and one made by hand while empty
+           AND kept = 0
            AND artist_id NOT IN (SELECT id FROM artists WHERE manual = 1)
            AND NOT (
                month >= 13 AND (year >= 1000 OR year IS NULL)
@@ -4282,6 +4287,23 @@ pub fn delete_versions_for_orig_paths(conn: &Connection, orig_paths: &[String]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A month made by hand while empty stays when the library is cleaned up, another
+    /// empty one goes.
+    #[test]
+    fn a_month_made_empty_by_hand_stays() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO artists(id, name) VALUES(1, 'Nora');
+             INSERT INTO periods(id, artist_id, platform, year, month, span, label, folder_path, kept) VALUES
+               (1, 1, 'P', 2024, 1, 1, '2024-01', 'k1', 1), (2, 1, 'P', 2024, 2, 1, '2024-02', 'k2', 0);",
+        )
+        .unwrap();
+        prune(&conn).unwrap();
+        let left: Vec<i64> = conn.prepare("SELECT id FROM periods").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
+        assert_eq!(left, vec![1]);
+    }
 
     /// The cover picture deleted: the next cover comes where the saved folder order
     /// starts (Photoshoot before Backstage), not A-Z. Another picture deleted: the cover
