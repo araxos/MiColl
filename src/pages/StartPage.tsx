@@ -763,7 +763,8 @@ export function StartPage({ onLock }: { onLock: () => void }) {
             // sakura: frosted rose glass with petal-cut corners (index.css .sak-dash-bar)
             sakura && "sak-dash-bar px-4 py-2.5",
             // corruptruby: black glass with a neon rim (index.css .ruby-bar)
-            accent === "corruptruby" && "ruby-bar px-4 py-2.5",
+            // (ruby-dash-bar: keeps the row on one line, index.css)
+            accent === "corruptruby" && "ruby-bar ruby-dash-bar px-4 py-2.5",
             // cyberpunk: no box, one line under the row that runs red into blue (index.css
             // .cp-dash-bar)
             cyber && "cp-dash-bar mb-4 pb-4 pt-0.5",

@@ -1138,7 +1138,7 @@ html[data-fx-off~="holo.corruptruby"] :is(.ruby-shard-out, .ruby-shard-stab, .ru
   height: 50%;
   pointer-events: none;
   mix-blend-mode: screen;
-  background: radial-gradient(closest-side, rgba(255, 45, 122, 0.32), transparent);
+  background: radial-gradient(closest-side, rgba(255, 45, 122, 0.2), transparent);
   animation: ruby-haze 9s ease-in-out infinite;
 }
 .ruby-haze--a {
@@ -1148,7 +1148,7 @@ html[data-fx-off~="holo.corruptruby"] :is(.ruby-shard-out, .ruby-shard-stab, .ru
 .ruby-haze--b {
   right: -24%;
   bottom: 12%;
-  background: radial-gradient(closest-side, rgba(192, 16, 63, 0.28), transparent);
+  background: radial-gradient(closest-side, rgba(192, 16, 63, 0.18), transparent);
   animation-duration: 11s;
   animation-delay: -4s;
 }
@@ -1156,7 +1156,7 @@ html[data-fx-off~="holo.corruptruby"] :is(.ruby-shard-out, .ruby-shard-stab, .ru
   left: auto;
   right: -20%;
   top: -15%;
-  background: radial-gradient(closest-side, rgba(192, 16, 63, 0.35), transparent);
+  background: radial-gradient(closest-side, rgba(192, 16, 63, 0.22), transparent);
   animation-duration: 10s;
 }
 @keyframes ruby-haze {
@@ -1166,7 +1166,7 @@ html[data-fx-off~="holo.corruptruby"] :is(.ruby-shard-out, .ruby-shard-stab, .ru
 .ruby-grain {
   position: absolute;
   inset: 0;
-  opacity: 0.22;
+  opacity: 0.15;
   mix-blend-mode: screen;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 .2 0 0 0 0 .45 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)'/%3E%3C/svg%3E");
 }
@@ -1392,6 +1392,48 @@ html[data-holo-freq="2"] :is(.ruby-run i, .ruby-frame-glow, .ruby-frame-sheen, .
   background: #ff7aa8;
   clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
   filter: drop-shadow(0 0 3px #ff2d7a);
+}
+/* The dashboard's row has to stay one line down to the smallest window (940px): it
+   drops the "Sort:" / "Class:" labels when narrow, then gets tighter and smaller. */
+[data-accent="corruptruby"] .ruby-dash-bar {
+  column-gap: 10px;
+}
+@media (max-width: 1350px) {
+  [data-accent="corruptruby"] .ruby-dash-bar .sortbar-k {
+    display: none;
+  }
+}
+@media (max-width: 1100px) {
+  [data-accent="corruptruby"] .ruby-dash-bar {
+    column-gap: 8px;
+  }
+  [data-accent="corruptruby"] .ruby-dash-bar > div {
+    gap: 4px;
+  }
+  [data-accent="corruptruby"] .ruby-dash-bar h1.ruby-page-title {
+    font-size: 1.5rem;
+  }
+  [data-accent="corruptruby"] .ruby-dash-bar .ruby-sortbar button {
+    padding-inline: 7px;
+  }
+  [data-accent="corruptruby"] .ruby-dash-bar .ruby-create {
+    padding: 0 6px;
+    letter-spacing: 0.04em;
+  }
+  [data-accent="corruptruby"] .ruby-dash-bar .ruby-sort-vl {
+    margin: 0 2px;
+  }
+}
+@media (max-width: 1000px) {
+  [data-accent="corruptruby"] .ruby-dash-bar h1.ruby-page-title {
+    font-size: 1.3rem;
+  }
+  [data-accent="corruptruby"] .ruby-dash-bar .ruby-create {
+    font-size: 15px;
+  }
+  [data-accent="corruptruby"] .ruby-dash-bar .ruby-sortbar .sortbar-v {
+    font-size: 15px;
+  }
 }
 [data-accent="corruptruby"] .ruby-sort-vl {
   width: 1px;
@@ -1675,10 +1717,17 @@ html[data-classic-luxe="1"] .side-rail {
   filter: drop-shadow(0 0 4px rgba(245, 194, 255, 0.8));
 }
 
-/* cyberpunk: a HUD rail, square keys with a cut corner, the current one lit in yellow
-   with a bar at its side */
+/* cyberpunk: a HUD rail, square keys with a cut corner, the current one lit with a bar
+   at its side. Tint, edge and the current key take the logo's colour like the top bar
+   (--cp-bar: yellow, or cyan / pink while the animated logo shows those). */
 [data-accent="cyberpunk"] .side-rail {
-  border-right-color: rgba(252, 238, 10, 0.28);
+  border-right-color: color-mix(in srgb, var(--cp-bar) 28%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, color-mix(in srgb, var(--cp-bar) 32%, #000) 35%, transparent),
+    rgba(9, 9, 11, 0.55) 45%,
+    color-mix(in srgb, color-mix(in srgb, var(--cp-bar) 32%, #000) 22%, rgba(9, 9, 11, 0.55))
+  );
 }
 [data-accent="cyberpunk"] :is(.side-panel, .side-drop, .side-pop) {
   --side-face: #0b0b0e;
@@ -1696,12 +1745,16 @@ html[data-classic-luxe="1"] .side-rail {
   background-color: rgba(0, 229, 255, 0.12);
 }
 [data-accent="cyberpunk"] .side-item[data-current] {
-  color: #fcee0a;
-  background: linear-gradient(90deg, rgba(252, 238, 10, 0.26), rgba(252, 238, 10, 0.1));
-  box-shadow: inset 3px 0 0 #fcee0a;
+  color: var(--cp-bar);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--cp-bar) 26%, transparent),
+    color-mix(in srgb, var(--cp-bar) 10%, transparent)
+  );
+  box-shadow: inset 3px 0 0 var(--cp-bar);
 }
 [data-accent="cyberpunk"] .side-item[data-current] svg {
-  color: #fcee0a;
+  color: var(--cp-bar);
 }
 
 /* sakura: rose glass, petal-cut keys in a blossom rim */
@@ -5916,7 +5969,7 @@ img {
 /* pastel bands, screen instead of the prototype's multiply (our covers are dark) */
 [data-accent="iridescent"] .iri-holo-bands {
   mix-blend-mode: screen;
-  opacity: 0.27;
+  opacity: 0.24;
   background: linear-gradient(110deg, transparent 20%, #b5b0e8 34%, #9ccbf0 45%, #a9edd9 55%, #eaf7cf 64%, transparent 84%);
   background-size: 240% 100%;
   animation: micoll-holo-sheen 9s steps(90) infinite;
@@ -5932,7 +5985,7 @@ img {
 /* rainbow grain following the mouse, small hover boost */
 [data-accent="iridescent"] .iri-holo-grain {
   mix-blend-mode: screen;
-  opacity: calc(0.119 + var(--active, 0) * 0.102);
+  opacity: calc(0.107 + var(--active, 0) * 0.092);
   background: repeating-linear-gradient(98deg, #c9c3f2 0%, #9ccbf0 8%, #a9edd9 16%, #eaf7cf 24%, #b5b0e8 32%, #c9c3f2 40%);
   background-size: 300% 300%;
   background-position: calc(var(--px, 50%) * 0.7) calc(var(--py, 50%) * 0.7);
@@ -5940,7 +5993,7 @@ img {
 /* pearl sheen */
 [data-accent="iridescent"] .iri-holo-pearl {
   mix-blend-mode: screen;
-  opacity: 0.19;
+  opacity: 0.17;
   background: linear-gradient(110deg, transparent 34%, rgba(255, 255, 255, 0.7) 50%, transparent 66%);
   background-size: 240% 100%;
   animation: micoll-holo-sheen 9s steps(90) infinite;
@@ -5948,7 +6001,7 @@ img {
 /* glare following the mouse, subtle */
 [data-accent="iridescent"] .iri-holo-glare {
   mix-blend-mode: screen;
-  opacity: calc(0.043 + var(--active, 0) * 0.119);
+  opacity: calc(0.039 + var(--active, 0) * 0.107);
   background: radial-gradient(circle at var(--px, 50%) var(--py, 50%), rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0) 50%);
 }
 /* top gloss + thin inner edge */
@@ -5963,11 +6016,14 @@ img {
   /* the same 15% lower as the rest of the card */
   opacity: 0.85;
 }
-/* V1 light (base above), V2 a bit stronger */
-[data-accent="iridescent"] .iri-holo--v2 .iri-holo-bands { opacity: 0.39; }
-[data-accent="iridescent"] .iri-holo--v2 .iri-holo-grain { opacity: calc(0.187 + var(--active, 0) * 0.119); }
-[data-accent="iridescent"] .iri-holo--v2 .iri-holo-pearl { opacity: 0.27; }
-[data-accent="iridescent"] .iri-holo--v2 .iri-holo-glare { opacity: calc(0.068 + var(--active, 0) * 0.17); }
+/* V1 light (base above), V2 a bit stronger (both softened a little: the full one was
+   too loud on a month card) */
+[data-accent="iridescent"] .iri-holo--v2 .iri-holo-bands { opacity: 0.31; }
+[data-accent="iridescent"] .iri-holo--v2 .iri-holo-prism { opacity: 0.22; }
+[data-accent="iridescent"] .iri-holo--v2 .iri-holo-grain { opacity: calc(0.15 + var(--active, 0) * 0.095); }
+[data-accent="iridescent"] .iri-holo--v2 .iri-holo-pearl { opacity: 0.22; }
+[data-accent="iridescent"] .iri-holo--v2 .iri-holo-glare { opacity: calc(0.055 + var(--active, 0) * 0.135); }
+[data-accent="iridescent"] .iri-holo--v2 .iri-holo-spark { opacity: 0.7; }
 /* sheens go back and forth so there's no hard reset */
 @keyframes micoll-holo-sheen {
   0% { background-position: 0% 50%; }
@@ -10479,6 +10535,75 @@ html[data-animations="on"]:is([data-accent="original"], [data-accent="purple"], 
   [data-accent="iridescent"] .iri-lead--fine::after {
     animation: none;
   }
+}
+
+/* ---- Cyberpunk: the template holo at rest (CyberHoloCard .cp-holo-idle) ---- */
+/* No script at rest: the tint and the sweep drift by these animations (they beat the
+   inline var() positions), each on its own clock. Paused while the grid scrolls; the app's
+   idle pause freezes them like every animation under .app-content. */
+.cp-holo-idle .cp-holo-tint {
+  animation: cp-holo-drift 24s ease-in-out infinite alternate;
+}
+.cp-holo-idle .cp-holo-sweep {
+  animation: cp-holo-drift 19s ease-in-out -7s infinite alternate-reverse;
+}
+[data-scrolling] .cp-holo-idle :is(.cp-holo-tint, .cp-holo-sweep) {
+  animation-play-state: paused;
+}
+@keyframes cp-holo-drift {
+  0% {
+    background-position: 8% 92%;
+  }
+  50% {
+    background-position: 92% 50%;
+  }
+  100% {
+    background-position: 40% 6%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cp-holo-idle :is(.cp-holo-tint, .cp-holo-sweep) {
+    animation: none;
+  }
+}
+
+/* ---- Cyberpunk: template cards get hacked on hover (CyberCardFrame .cp-hack) ---- */
+/* The traces and solder dots turn red and glow, and red branches grow out of the dots
+   across the card one after the other; their end dots light up when they arrive. */
+.cp-hack :is(.cp-trace, .cp-dot) {
+  transition:
+    stroke 0.2s ease,
+    stroke-opacity 0.2s ease;
+}
+.cp-hack-path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.cp-hack-dot {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.group:hover .cp-hack {
+  filter: drop-shadow(0 0 3px rgba(255, 0, 60, 0.75));
+}
+.group:hover .cp-hack .cp-trace {
+  stroke: #ff003c;
+  stroke-opacity: 0.9;
+}
+.group:hover .cp-hack .cp-dot {
+  stroke: #ff003c;
+}
+.group:hover .cp-hack-path {
+  stroke-dashoffset: 0;
+}
+.group:hover .cp-hack-dot {
+  opacity: 1;
+  transition-delay: 0.7s;
+}
+/* no motion: everything just switches */
+[data-animations="off"] :is(.cp-hack-path, .cp-hack-dot, .cp-hack .cp-trace, .cp-hack .cp-dot) {
+  transition: none !important;
 }
 
 /* ---- Cyberpunk: the dashboard's Creators row ------------------------------ */

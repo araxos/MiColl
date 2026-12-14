@@ -223,13 +223,16 @@ pub struct TemplatePreview {
 /// unverified. A file that claims to be signed but fails the check is rejected.
 /// The biggest template that's read (the covers inside make it big, not the text).
 pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
+/// TEMPORARY (user's wish, 2026-12-14): templates of any size are read again (older ones
+/// with big covers are over 50 MB). Set back to true later.
+pub const SIZE_LIMIT_ON: bool = false;
 /// A cover inside a template may be at most this many pixels (read from its header
 /// before anything is decoded) and this long on a side.
 const COVER_MAX_PIXELS: u64 = 40_000_000;
 const COVER_MAX_SIDE: u32 = 12_000;
 
 pub fn parse(json: &str) -> Result<TemplateFile, String> {
-    if json.len() as u64 > MAX_BYTES {
+    if SIZE_LIMIT_ON && json.len() as u64 > MAX_BYTES {
         return Err(format!("This template is too big (over {} MB).", MAX_BYTES / (1024 * 1024)));
     }
     parse_with_keys(json, crate::signing::OFFICIAL_KEYS)
@@ -916,6 +919,9 @@ mod tests {
     /// A template over the size limit isn't read.
     #[test]
     fn a_huge_template_is_refused() {
+        if !SIZE_LIMIT_ON {
+            return;
+        }
         let big = format!("{{\"micollTemplate\":1,\"artist\":{{\"name\":\"A\"}},\"x\":\"{}\"}}", "a".repeat(MAX_BYTES as usize));
         assert!(parse(&big).err().is_some_and(|e| e.contains("too big")));
     }

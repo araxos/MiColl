@@ -87,6 +87,8 @@ interface EPlatform {
 
 /** New months start with name fields instead of a count (the editor's switch). */
 const NAMES_KEY = "micoll.templateNamesDefault";
+/** "Start from" → Blank template, while the "replace?" question is open. */
+const BLANK = "__blank__";
 const blankReward = (): EReward => ({ title: "", category: "", extra: false });
 
 /** A new row. year is passed in so it continues from the last one (see lastYear). */
@@ -581,7 +583,18 @@ export function TemplateEditor({
 
   const loadFrom = (id: string) => {
     setSourceId(id);
-    if (!id) return;
+    // "Blank template": everything the last start brought (or was typed) goes
+    if (!id) {
+      setName("");
+      setLabel("");
+      setKind(null);
+      setLinks([]);
+      setPlatforms([blankPlatform(undefined, undefined, namesDefault)]);
+      setOpenRows(new Set());
+      setTiersOpen(new Set());
+      setLastYear(String(new Date().getFullYear()));
+      return;
+    }
     const a = artists.find((x) => x.id === id);
     if (!a) return;
     const m = fromArtist(a);
@@ -1137,7 +1150,7 @@ export function TemplateEditor({
             <label className={label_}>{t("Start from")}</label>
             <ThemedSelect
               value={sourceId}
-              onChange={(id) => (id && isDirty() ? setPendingSource(id) : loadFrom(id))}
+              onChange={(id) => (id !== sourceId && isDirty() ? setPendingSource(id || BLANK) : loadFrom(id))}
               options={sourceOptions}
               className={cn("h-9 w-full px-3 text-sm text-zinc-100", dlg.field)}
               minWidth={280}
@@ -1815,15 +1828,19 @@ export function TemplateEditor({
       {pendingSource && (
         <ConfirmDialog
           title={t("Replace what you entered?")}
-          body={tf("Starting from {name} replaces the name, links and all months you entered.", {
-            name: artists.find((a) => a.id === pendingSource)?.name ?? "",
-          })}
+          body={
+            pendingSource === BLANK
+              ? t("A blank template empties the name, links and all months you entered.")
+              : tf("Starting from {name} replaces the name, links and all months you entered.", {
+                  name: artists.find((a) => a.id === pendingSource)?.name ?? "",
+                })
+          }
           confirmLabel={t("Replace")}
           onCancel={() => setPendingSource(null)}
           onConfirm={() => {
             const id = pendingSource;
             setPendingSource(null);
-            loadFrom(id);
+            loadFrom(id === BLANK ? "" : id);
           }}
         />
       )}

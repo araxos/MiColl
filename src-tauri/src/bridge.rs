@@ -39,7 +39,7 @@
 //! connected (SdView), the phone never sees the disk. Nothing from the phone goes into
 //! such a reward, neither onto the disk nor at its old place.
 
-use crate::{ai, app_cache, crypto, db, db::DbLock, history, indexer, map_err, media_mime, parse_range, read_window, sd, session_key, wm_phone, Db, DekState, WmImage, RANGE_CHUNK};
+use crate::{ai, app_cache, crypto, db, db::DbLock, expand_phone, history, indexer, map_err, media_mime, parse_range, read_window, sd, session_key, wm_phone, Db, DekState, WmImage, RANGE_CHUNK};
 use std::cell::OnceCell;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -943,6 +943,18 @@ trait Source: Send + Sync {
     fn notes(&self) -> Result<crate::notes::PhoneNotes, String> {
         Err("not here".into())
     }
+    /// The models Expand needs: (LaMa for "ai", Stable Diffusion for "hq").
+    fn expand_models(&self) -> (bool, bool) {
+        (false, false)
+    }
+    /// What's said when the model of this mode is missing, None when it's there.
+    fn expand_missing(&self, _mode: &str) -> Option<String> {
+        Some("not here".into())
+    }
+    /// The picture on its canvas with the border filled (crate::expand_picture).
+    fn expand(&self, _img: &image::RgbaImage, _ask: &expand_phone::Ask, _report: &dyn Fn(&str, u32, u32)) -> Result<image::RgbaImage, String> {
+        Err("not here".into())
+    }
 }
 
 struct AppSource(AppHandle);
@@ -1204,6 +1216,19 @@ impl Source for AppSource {
         let state = self.0.state::<crate::notes::NotesState>();
         crate::notes::phone_notes(self.db(), &state, self.data_key(), &crate::notes::WINDOWS)
     }
+    fn expand_models(&self) -> (bool, bool) {
+        crate::app_data(&self.0).map_or((false, false), |d| (ai::model_ready(&d, ai::Model::Lama), ai::model_ready(&d, ai::Model::Sd15)))
+    }
+    fn expand_missing(&self, mode: &str) -> Option<String> {
+        match crate::app_data(&self.0) {
+            Ok(d) => crate::expand_model_missing(&d, mode).map(str::to_string),
+            Err(e) => Some(e),
+        }
+    }
+    fn expand(&self, img: &image::RgbaImage, ask: &expand_phone::Ask, report: &dyn Fn(&str, u32, u32)) -> Result<image::RgbaImage, String> {
+        let data = crate::app_data(&self.0)?;
+        crate::expand_picture(&data, img, ask.width, ask.height, ask.x, ask.y, &ask.mode, ask.seed, ask.people, report)
+    }
 }
 
 /// Re-read one creator's folder, like F5 on the creator page. Their name in the
@@ -1251,6 +1276,8 @@ struct Shared {
     trusted: RwLock<HashSet<String>>,
     /// the watermark jobs
     wm: Arc<wm_phone::Jobs>,
+    /// the expand jobs
+    expand: Arc<expand_phone::Jobs>,
 }
 
 impl Shared {
@@ -1262,6 +1289,7 @@ impl Shared {
             misses: Mutex::new(HashMap::new()),
             trusted: RwLock::new(trusted),
             wm: Arc::default(),
+            expand: Arc::default(),
         }
     }
 
@@ -1441,7 +1469,10 @@ fn json(req: tiny_http::Request, code: u16, body: &serde_json::Value) {
 /// asks by itself while it's only connected (ping, gallery, thumbnails): that would never
 /// let the PC sleep.
 fn moves_files(route: &str) -> bool {
-    matches!(route, "/api/file" | "/api/version-file" | "/api/versions" | "/api/upload" | "/api/version" | "/api/check" | "/api/wm/file")
+    matches!(
+        route,
+        "/api/file" | "/api/version-file" | "/api/versions" | "/api/upload" | "/api/version" | "/api/check" | "/api/wm/file" | "/api/expand/job" | "/api/expand/file"
+    )
 }
 
 fn handle(req: tiny_http::Request, sh: &Arc<Shared>) {
@@ -1485,7 +1516,8 @@ fn handle(req: tiny_http::Request, sh: &Arc<Shared>) {
     let moved = LazySd::new(|| load_moved(sh, &root));
 
     match route.as_str() {
-        "/api/ping" => json(req, 200, &serde_json::json!({ "app": "micoll-bridge", "ok": true, "host": "micoll" })),
+        // expand: the phone may have pictures expanded here (/api/expand)
+        "/api/ping" => json(req, 200, &serde_json::json!({ "app": "micoll-bridge", "ok": true, "host": "micoll", "expand": 1 })),
         // scanned fresh each time, so moves and renames in MiColl show up right away
         "/api/gallery" => {
             let view = moved.get();
@@ -1756,8 +1788,104 @@ fn handle(req: tiny_http::Request, sh: &Arc<Shared>) {
             }
             json(req, 200, &serde_json::json!({ "ok": true }))
         }
+        "/api/expand" => {
+            let (ai, hq) = sh.src.expand_models();
+            json(req, 200, &serde_json::json!({ "ai": ai, "hq": ai && hq }))
+        }
+        "/api/expand/job" if *req.method() == tiny_http::Method::Post => expand_start(req, sh, &url),
+        "/api/expand/job" => match query_param(&url, "id").and_then(|id| sh.expand.get(&id)) {
+            Some(job) => json(req, 200, &job.report()),
+            None => fail(req, 410, "this expand is gone"),
+        },
+        "/api/expand/file" => expand_file(req, sh, &url),
+        "/api/expand/close" => {
+            if *req.method() != tiny_http::Method::Post {
+                return fail(req, 405, "use POST");
+            }
+            if let Some(id) = query_param(&url, "id") {
+                sh.expand.close(&id);
+            }
+            json(req, 200, &serde_json::json!({ "ok": true }))
+        }
         _ => fail(req, 404, "not found"),
     }
+}
+
+/* ---- expand a picture for the phone ------------------------------------- */
+
+/// POST /api/expand/job?w=&h=&x=&y=&mode=ai|hq&people=0|1&seed=: the picture (JPEG or
+/// PNG, already at its size on the canvas) in the body. Answers with the job at once,
+/// the expand runs on its own thread. One at a time with the editor's (409).
+fn expand_start(mut req: tiny_http::Request, sh: &Arc<Shared>, url: &str) {
+    let ask = match expand_phone::Ask::parse(&|k| query_param(url, k)) {
+        Ok(a) => a,
+        Err(e) => return fail(req, 400, &e),
+    };
+    if ask.width == 0 || ask.height == 0 || ask.width > 16_000 || ask.height > 16_000 {
+        return fail(req, 400, "That size is out of range.");
+    }
+    if let Err(e) = encrypt_key(sh) {
+        return fail(req, 503, &e);
+    }
+    if let Some(e) = sh.src.expand_missing(&ask.mode) {
+        return fail(req, 503, &e);
+    }
+    let mut body = Vec::new();
+    if req.as_reader().take(expand_phone::MAX_BODY + 1).read_to_end(&mut body).is_err() {
+        return fail(req, 400, "the picture didn't arrive");
+    }
+    if body.len() as u64 > expand_phone::MAX_BODY {
+        return fail(req, 413, "the picture is too big");
+    }
+    // its size first: a small file can say it's huge
+    let reader = match image::ImageReader::new(std::io::Cursor::new(&body)).with_guessed_format() {
+        Ok(r) if matches!(r.format(), Some(image::ImageFormat::Jpeg | image::ImageFormat::Png)) => r,
+        _ => return fail(req, 400, "send a JPEG or PNG"),
+    };
+    let (iw, ih) = match reader.into_dimensions() {
+        Ok(d) => d,
+        Err(_) => return fail(req, 400, "the picture can't be read"),
+    };
+    if let Err(e) = crate::expand_fits(ask.width, ask.height, iw, ih, ask.x, ask.y) {
+        return fail(req, 400, &e);
+    }
+    let Some(claim) = crate::claim_expand() else {
+        return fail(req, 409, "The PC is already expanding a picture");
+    };
+    let img = match image::load_from_memory(&body) {
+        Ok(i) => i.to_rgba8(),
+        Err(_) => return fail(req, 400, "the picture can't be read"),
+    };
+    drop(body);
+    let sh2 = sh.clone();
+    let started = sh.expand.start(claim, move |report| {
+        let out = sh2.src.expand(&img, &ask, report)?;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(out).write_to(&mut png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+        Ok(png.into_inner())
+    });
+    match started {
+        Some(id) => json(req, 200, &serde_json::json!({ "id": id })),
+        None => fail(req, 503, "the bridge is off"),
+    }
+}
+
+/// GET /api/expand/file?id=: the finished picture as a PNG (409 until it's done).
+fn expand_file(req: tiny_http::Request, sh: &Arc<Shared>, url: &str) {
+    let Some(job) = query_param(url, "id").and_then(|id| sh.expand.get(&id)) else {
+        return fail(req, 410, "this expand is gone");
+    };
+    let Some(png) = job.png() else {
+        return fail(req, 409, "the picture isn't done yet");
+    };
+    let _ = req.respond(
+        tiny_http::Response::from_data(png.as_slice())
+            // a Content-Length, not chunks
+            .with_chunked_threshold(usize::MAX)
+            .with_header(header("Content-Type", "image/png"))
+            .with_header(header("Cache-Control", "no-store"))
+            .with_header(cors()),
+    );
 }
 
 /* ---- watermarks off for a download -------------------------------------- */
@@ -1906,6 +2034,7 @@ pub fn forget_watermarks(app: &AppHandle) {
     let shared = state.lock().ok().and_then(|b| b.shared.clone());
     if let Some(sh) = shared {
         sh.wm.close_all();
+        sh.expand.close_all();
     }
 }
 
@@ -3010,6 +3139,7 @@ pub fn phone_bridge_stop(state: State<BridgeState>) -> Result<(), String> {
     }
     if let Some(sh) = inner.shared.take() {
         sh.wm.shut();
+        sh.expand.shut();
     }
     Ok(())
 }
@@ -3028,6 +3158,7 @@ pub fn phone_bridge_new_key(db: State<Db>, state: State<BridgeState>) -> Result<
         *sh.key.write().map_err(map_err)? = key.clone();
         // nobody can ask about them any more
         sh.wm.close_all();
+        sh.expand.close_all();
         // re-pairing: whoever was shut out gets another go
         if let Ok(mut m) = sh.misses.lock() {
             m.clear();
@@ -4171,6 +4302,173 @@ mod tests {
             }
             crate::encode_version(img, jpeg)
         }
+        fn expand_models(&self) -> (bool, bool) {
+            let r = self.ready.load(std::sync::atomic::Ordering::Relaxed);
+            (r, r)
+        }
+        fn expand_missing(&self, _mode: &str) -> Option<String> {
+            (!self.ready.load(std::sync::atomic::Ordering::Relaxed)).then(|| "The AI model isn't downloaded yet.".to_string())
+        }
+        /// Works until `slow` is over (asking stop as LaMa does between its strips), then
+        /// lays the picture on a grey canvas.
+        fn expand(&self, img: &image::RgbaImage, ask: &expand_phone::Ask, report: &dyn Fn(&str, u32, u32)) -> Result<image::RgbaImage, String> {
+            if let Some(data) = &self.lama {
+                return crate::expand_picture(data, img, ask.width, ask.height, ask.x, ask.y, &ask.mode, ask.seed, ask.people, report);
+            }
+            let count = |now: i32, stopped: u32| {
+                let mut s = self.seen.lock().unwrap();
+                s.0 = s.0.wrapping_add_signed(now);
+                s.1 = s.1.max(s.0);
+                s.2 += stopped;
+            };
+            count(1, 0);
+            let start = Instant::now();
+            let slow = Duration::from_millis(self.slow.load(std::sync::atomic::Ordering::Relaxed));
+            while start.elapsed() < slow {
+                if ai::STOP.load(std::sync::atomic::Ordering::SeqCst) {
+                    count(-1, 1);
+                    return Err(ai::STOPPED.into());
+                }
+                report("", (start.elapsed().as_millis() * 8 / slow.as_millis().max(1)) as u32, 8);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            count(-1, 0);
+            let mut out = image::RgbaImage::from_pixel(ask.width, ask.height, image::Rgba([128, 128, 128, 255]));
+            image::imageops::replace(&mut out, img, ask.x as i64, ask.y as i64);
+            Ok(out)
+        }
+    }
+
+    fn post_bytes(url: &str, body: &[u8]) -> (u16, serde_json::Value) {
+        match ureq::post(url).send_bytes(body) {
+            Ok(resp) => (resp.status(), serde_json::from_str(&resp.into_string().unwrap_or_default()).unwrap_or_default()),
+            Err(ureq::Error::Status(code, resp)) => (code, serde_json::json!(resp.into_string().unwrap_or_default())),
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    /// The phone has a picture expanded here: the sizes are checked, one expand runs at a
+    /// time (the editor's too), the result comes as a PNG, and closing stops it.
+    #[test]
+    fn a_picture_is_expanded_for_the_phone_one_at_a_time() {
+        let _one = crate::EXPAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // (a collection with something in it, else the bridge has nothing to serve)
+        let b = wm_bridge("expand", &[(&format!("{WM_SET}/1.jpg"), wm_bytes(64, 48, 1, false, true), 1)], None, None);
+        let (code, body) = get(&format!("{}/api/ping", b.k), None);
+        assert_eq!(code, 200);
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["expand"], 1);
+        let (code, body) = get(&format!("{}/api/expand", b.k), None);
+        assert_eq!((code, serde_json::from_slice::<serde_json::Value>(&body).unwrap()), (200, serde_json::json!({ "ai": true, "hq": true })));
+
+        let pic = wm_bytes(300, 200, 1, false, true);
+        let start = |q: &str, body: &[u8]| post_bytes(&format!("{}/api/expand/job?{q}", b.k), body);
+        let job = |id: &str| -> serde_json::Value {
+            let (code, body) = get(&format!("{}/api/expand/job?id={id}", b.k), None);
+            assert_eq!(code, 200, "{}", String::from_utf8_lossy(&body));
+            serde_json::from_slice(&body).unwrap()
+        };
+        // the sizes
+        assert_eq!(start("w=20000&h=500&x=0&y=0&mode=ai", &pic).0, 400);
+        assert_eq!(start("w=0&h=500&x=0&y=0&mode=ai", &pic).0, 400);
+        assert_eq!(start("w=400&h=300&x=150&y=0&mode=ai", &pic), (400, serde_json::json!("The image doesn't fit on that canvas.")));
+        assert_eq!(start("w=400&h=300&x=0&y=101&mode=ai", &pic).0, 400);
+        assert_eq!(start("w=500&h=300&x=0&y=0&mode=blur", &pic).0, 400);
+        assert_eq!(start("w=500&h=300&x=0&y=0&mode=ai", b"not a picture").0, 400);
+        // a small PNG that says it's huge is turned away by its header
+        let mut huge = wm_bytes(16, 16, 1, false, false);
+        huge[16..20].copy_from_slice(&40_000u32.to_be_bytes());
+        assert_eq!(start("w=500&h=300&x=0&y=0&mode=ai", &huge).0, 400);
+
+        // one at a time: the phone's second, and the editor's
+        b.slow.store(600, std::sync::atomic::Ordering::Relaxed);
+        let (code, v) = start("w=500&h=300&x=100&y=50&mode=ai&seed=3", &pic);
+        assert_eq!(code, 200, "{v}");
+        let id = v["id"].as_str().unwrap().to_string();
+        b.wait_until_working();
+        assert_eq!(start("w=500&h=300&x=100&y=50&mode=ai", &pic), (409, serde_json::json!("The PC is already expanding a picture")));
+        assert!(crate::claim_expand().is_none());
+        assert_eq!(get(&format!("{}/api/expand/file?id={id}", b.k), None).0, 409);
+        let r = job(&id);
+        assert_eq!((r["state"].as_str(), r["phase"].clone()), (Some("running"), serde_json::Value::Null));
+        let t = Instant::now();
+        let r = loop {
+            let r = job(&id);
+            if r["state"] != "running" {
+                break r;
+            }
+            assert!(t.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!((r["state"].as_str(), r["progress"].as_f64(), r["error"].clone()), (Some("done"), Some(1.0), serde_json::Value::Null));
+        let (code, png) = get(&format!("{}/api/expand/file?id={id}", b.k), None);
+        assert_eq!(code, 200);
+        let out = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap().to_rgba8();
+        assert_eq!(out.dimensions(), (500, 300));
+        assert_eq!(out.get_pixel(5, 5).0, [128, 128, 128, 255]);
+        assert_ne!(out.get_pixel(250, 150).0, [128, 128, 128, 255]);
+        // fetched and closed: gone, and nothing was saved
+        assert_eq!(post(&format!("{}/api/expand/close?id={id}", b.k), &serde_json::json!({})).0, 200);
+        assert_eq!(get(&format!("{}/api/expand/job?id={id}", b.k), None).0, 410);
+        assert_eq!(get(&format!("{}/api/expand/file?id={id}", b.k), None).0, 410);
+        assert_eq!(b.rows("image_versions"), 0);
+
+        // closing one that runs stops it, and the place is free again
+        b.slow.store(10_000, std::sync::atomic::Ordering::Relaxed);
+        let (code, v) = start("w=500&h=300&x=0&y=0&mode=hq&people=1", &pic);
+        assert_eq!(code, 200, "{v}");
+        let id = v["id"].as_str().unwrap().to_string();
+        b.wait_until_working();
+        assert_eq!(post(&format!("{}/api/expand/close?id={id}", b.k), &serde_json::json!({})).0, 200);
+        let t = Instant::now();
+        while b.seen.lock().unwrap().2 == 0 {
+            assert!(t.elapsed() < Duration::from_secs(5), "it didn't stop");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let claim = loop {
+            if let Some(c) = crate::claim_expand() {
+                break c;
+            }
+            assert!(t.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        drop(claim);
+        assert_eq!(get(&format!("{}/api/expand/job?id={id}", b.k), None).0, 410);
+
+        // no model: 503
+        b.ready.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(start("w=500&h=300&x=0&y=0&mode=ai", &pic), (503, serde_json::json!("The AI model isn't downloaded yet.")));
+        assert_eq!(get(&format!("{}/api/expand", b.k), None).1, br#"{"ai":false,"hq":false}"#);
+        let _ = std::fs::remove_dir_all(&b.base);
+    }
+
+    /// With the real LaMa (WM_APPDATA = a folder with models/): the phone's expand over
+    /// HTTP, the result in WM_OUT.
+    #[test]
+    #[ignore]
+    fn an_expand_with_lama_for_the_phone() {
+        let (Ok(data), Ok(out)) = (std::env::var("WM_APPDATA"), std::env::var("WM_OUT")) else { return };
+        let _one = crate::EXPAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let b = wm_bridge("expand_lama", &[(&format!("{WM_SET}/1.jpg"), wm_bytes(64, 48, 1, false, true), 1)], None, Some(PathBuf::from(data)));
+        let pic = wm_bytes(600, 400, 2, true, true);
+        let (code, v) = post_bytes(&format!("{}/api/expand/job?w=900&h=400&x=150&y=0&mode=ai", b.k), &pic);
+        assert_eq!(code, 200, "{v}");
+        let id = v["id"].as_str().unwrap().to_string();
+        let t = Instant::now();
+        loop {
+            let (_, body) = get(&format!("{}/api/expand/job?id={id}", b.k), None);
+            let r: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            eprintln!("{r}");
+            if r["state"] != "running" {
+                assert_eq!(r["state"], "done", "{r}");
+                break;
+            }
+            assert!(t.elapsed() < Duration::from_secs(300));
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let (code, png) = get(&format!("{}/api/expand/file?id={id}", b.k), None);
+        assert_eq!(code, 200);
+        std::fs::write(out, &png).unwrap();
+        let _ = std::fs::remove_dir_all(&b.base);
     }
 
     /// A gentle picture with a line of "letters" at the bottom right.

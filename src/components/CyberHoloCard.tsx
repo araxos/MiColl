@@ -2,9 +2,13 @@ import { useEffect, useRef } from "react";
 import { onFxIdle } from "@/lib/fx";
 
 /**
- * Cyberpunk holo for cards with a template. A canvas draws glowing circuit lines
- * that come in from the right, stay and fade. On top: neon tint, light sweep, glare.
- * On hover the layers follow the mouse and the card tilts in 3D.
+ * Cyberpunk holo for cards with a template: neon tint, light sweep, glare.
+ * At rest the tint and sweep drift by a CSS animation only (index.css .cp-holo-idle),
+ * no script runs. Under the mouse a frame loop takes over: the layers follow the mouse,
+ * the card tilts in 3D and a canvas draws glowing circuit lines that come in from the
+ * right, stay and fade. After the mouse leaves the loop runs until the tilt has settled
+ * and the lines have faded, then stops again. It also rests while the grid scrolls
+ * (data-scrolling) or the app idles.
  * Pointer is read from the parent, the tilt goes on the same element (like
  * IriTemplateHolo).
  */
@@ -18,12 +22,8 @@ const LINE_OPACITY = 0.5;
 const MAX_TRACES = 7; // fewer lines on screen at once (was 11)
 const SPAWN_MIN = 0.28; // seconds between spawns — a bit sparser (was 0.1)
 const SPAWN_JITTER = 0.4; // extra random spawn gap (was 0.25)
-// lines come in bursts with breaks in between
-const ACTIVE_MIN = 8; // seconds of drawing before a break
-const ACTIVE_MAX = 14;
-const BREAK_MIN = 10; // seconds with NO new cyberlines
-const BREAK_MAX = 25;
-const randRange = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
+/** The layers' strength at rest (the CSS drift) and under the mouse. */
+const REST_O = INTENSITY * 0.75;
 
 const hexToRgb = (hex: string): [number, number, number] => {
   const h = hex.replace("#", "");
@@ -78,18 +78,31 @@ export function CyberHoloCard() {
     if (!ctx) return;
 
     // ---- smoothed pointer/reveal state ----
-    const cur = { rx: 0, ry: 0, bx: 50, by: 50, gx: 50, gy: 50, o: 0 };
+    const cur = { rx: 0, ry: 0, bx: 50, by: 50, gx: 50, gy: 50, o: REST_O };
     const tgt = { ...cur };
     let hovered = false;
     let W = 0;
     let H = 0;
     let traces: Trace[] = [];
     let spawnT = 0;
-    // burst/break cycle: draw lines for a while, then 10-25s quiet
-    let spawning = true;
-    let phaseT = randRange(ACTIVE_MIN, ACTIVE_MAX);
     let last = 0;
     let raf = 0;
+    let idle = false;
+
+    // at rest: CSS drift, the vars at their rest values, no tilt
+    const toRest = () => {
+      root.classList.add("cp-holo-idle");
+      const st = root.style;
+      st.setProperty("--bx", "50%");
+      st.setProperty("--by", "50%");
+      st.setProperty("--gx", "50%");
+      st.setProperty("--gy", "50%");
+      st.setProperty("--o", REST_O.toFixed(3));
+      body.style.transform = "";
+      ctx.clearRect(0, 0, W, H);
+      Object.assign(cur, { rx: 0, ry: 0, bx: 50, by: 50, gx: 50, gy: 50, o: REST_O });
+      Object.assign(tgt, cur);
+    };
 
     const initCanvas = () => {
       W = body.clientWidth || 300;
@@ -102,6 +115,7 @@ export function CyberHoloCard() {
       spawnT = 0;
     };
     initCanvas();
+    toRest();
     const ro = new ResizeObserver(initCanvas);
     ro.observe(body);
 
@@ -161,14 +175,9 @@ export function CyberHoloCard() {
 
     const drawLines = (dt: number) => {
       ctx.clearRect(0, 0, W, H);
-      // during a break no new lines are added
-      phaseT -= dt;
-      if (phaseT <= 0) {
-        spawning = !spawning;
-        phaseT = spawning ? randRange(ACTIVE_MIN, ACTIVE_MAX) : randRange(BREAK_MIN, BREAK_MAX);
-      }
+      // new lines only while the mouse is on the card
       spawnT -= dt;
-      if (spawning && traces.length < MAX_TRACES && spawnT <= 0) {
+      if (hovered && traces.length < MAX_TRACES && spawnT <= 0) {
         traces.push(makeTrace());
         spawnT = SPAWN_MIN + Math.random() * SPAWN_JITTER;
       }
@@ -230,16 +239,15 @@ export function CyberHoloCard() {
     };
 
     const tick = (now: number) => {
+      raf = 0;
+      // the grid is scrolling: skip this frame, look again next one
+      if (root.closest("[data-scrolling]")) {
+        last = 0;
+        raf = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(0.05, (now - (last || now)) / 1000);
       last = now;
-      // idle shimmer when not hovered
-      if (!hovered) {
-        tgt.o = INTENSITY * 0.75;
-        tgt.bx = 50 + Math.sin((now / 1000) * 0.35) * 45;
-        tgt.by = 50 + Math.cos((now / 1000) * 0.28) * 45;
-        tgt.gx = 50 + Math.sin((now / 1000) * 0.3) * 35;
-        tgt.gy = 50 + Math.cos((now / 1000) * 0.22) * 35;
-      }
       for (const k in cur) {
         const key = k as keyof typeof cur;
         const kf = key === "o" && tgt.o < cur.o ? 0.045 : 0.14;
@@ -253,31 +261,52 @@ export function CyberHoloCard() {
       s.setProperty("--o", cur.o.toFixed(3));
       body.style.transform = `rotateX(${cur.rx.toFixed(2)}deg) rotateY(${cur.ry.toFixed(2)}deg)`;
       drawLines(dt);
+      // left and settled (tilt back, lines faded): back to the CSS drift, loop stops
+      const settled =
+        !hovered &&
+        traces.length === 0 &&
+        Math.abs(cur.rx) < 0.05 &&
+        Math.abs(cur.ry) < 0.05 &&
+        Math.abs(cur.bx - 50) < 0.5 &&
+        Math.abs(cur.by - 50) < 0.5;
+      if (settled) {
+        toRest();
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    const start = () => {
+      if (raf || idle) return;
+      last = 0;
       raf = requestAnimationFrame(tick);
     };
 
     const onMove = (e: PointerEvent) => {
-      hovered = true;
+      if (!hovered) {
+        hovered = true;
+        root.classList.remove("cp-holo-idle");
+      }
       const r = body.getBoundingClientRect();
       setPointer((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+      start();
     };
     const onLeave = () => {
       hovered = false;
-      tgt.rx = 0;
-      tgt.ry = 0;
+      Object.assign(tgt, { rx: 0, ry: 0, bx: 50, by: 50, gx: 50, gy: 50, o: REST_O });
+      start();
     };
 
     body.addEventListener("pointermove", onMove);
     body.addEventListener("pointerleave", onLeave);
 
-    // stop when the window is idle, reset last on resume so dt doesn't jump
-    const stopIdle = onFxIdle((idle) => {
-      if (idle) {
+    // stop when the window is idle, go on where it was when it's back
+    const stopIdle = onFxIdle((v) => {
+      idle = v;
+      if (v) {
         cancelAnimationFrame(raf);
         raf = 0;
-      } else if (!raf) {
-        last = 0;
-        raf = requestAnimationFrame(tick);
+      } else if (hovered || !root.classList.contains("cp-holo-idle")) {
+        start();
       }
     });
 
@@ -302,7 +331,7 @@ export function CyberHoloCard() {
       />
       {/* 2 - neon tint (screen) */}
       <div
-        className="absolute inset-0"
+        className="cp-holo-tint absolute inset-0"
         style={{
           backgroundImage: TINT,
           backgroundSize: "280% 280%",
@@ -313,7 +342,7 @@ export function CyberHoloCard() {
       />
       {/* 3 - light sweep (soft-light) */}
       <div
-        className="absolute inset-0"
+        className="cp-holo-sweep absolute inset-0"
         style={{
           backgroundImage:
             "linear-gradient(115deg, transparent 32%, rgba(255,255,255,0.35) 47%, rgba(180,240,255,0.18) 52%, transparent 64%)",

@@ -10,8 +10,10 @@ mod crypto;
 mod db;
 mod dup;
 mod edit;
+mod expand_phone;
 mod indexer;
 mod organize;
+mod panic_key;
 mod portable_update;
 mod prints;
 mod fileprint;
@@ -7790,7 +7792,123 @@ async fn edit_inpaint_ai(
 /// seed) or "blur" (blurred copy behind it). fit_w x fit_h: shrink the picture to that
 /// first (the editor's output size). people (HQ only): someone reaches to the edge, see
 /// diffusion::refine_people (the picture stays untouched, the edge is drawn in detail).
+/// One expand at a time, the editor's or the phone's (bridge.rs, /api/expand): see
+/// claim_expand.
 static EXPAND_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Tests that take the one expand place run one after the other.
+#[cfg(test)]
+pub(crate) static EXPAND_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The one expand that may run: held while it does. Dropping it frees the place and
+/// takes back a "Stop" that came too late.
+pub(crate) struct ExpandClaim(());
+
+/// The place for an expand, None while another one runs (the editor's or the phone's).
+pub(crate) fn claim_expand() -> Option<ExpandClaim> {
+    use std::sync::atomic::Ordering::SeqCst;
+    EXPAND_RUNNING.compare_exchange(false, true, SeqCst, SeqCst).ok()?;
+    ai::STOP.store(false, SeqCst);
+    Some(ExpandClaim(()))
+}
+
+impl Drop for ExpandClaim {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        ai::STOP.store(false, SeqCst);
+        EXPAND_RUNNING.store(false, SeqCst);
+    }
+}
+
+/// The canvas is at most 16000 px a side and the picture (iw x ih at x, y) lies on it.
+pub(crate) fn expand_fits(width: u32, height: u32, iw: u32, ih: u32, x: u32, y: u32) -> Result<(), String> {
+    if width == 0 || height == 0 || width > 16_000 || height > 16_000 {
+        return Err("That size is out of range.".into());
+    }
+    if iw == 0 || ih == 0 || x.checked_add(iw).is_none_or(|r| r > width) || y.checked_add(ih).is_none_or(|b| b > height) {
+        return Err("The image doesn't fit on that canvas.".into());
+    }
+    Ok(())
+}
+
+/// The model an expand mode needs is missing: what to say, None when it's there.
+pub(crate) fn expand_model_missing(data: &std::path::Path, mode: &str) -> Option<&'static str> {
+    if matches!(mode, "ai" | "hq") && !ai::model_ready(data, ai::Model::Lama) {
+        return Some("The AI model isn't downloaded yet.");
+    }
+    if mode == "hq" && !ai::model_ready(data, ai::Model::Sd15) {
+        return Some("The HQ model isn't downloaded yet.");
+    }
+    None
+}
+
+/// The expand itself (the editor's and the phone's): img on a width x height canvas at
+/// (x, y), the border filled. report(phase, done, total): phase "" for "ai" (its strips),
+/// "layout", "loading" and "detail" for "hq".
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn expand_picture(
+    data: &std::path::Path,
+    img: &image::RgbaImage,
+    width: u32,
+    height: u32,
+    x: u32,
+    y: u32,
+    mode: &str,
+    seed: u64,
+    people: bool,
+    report: &dyn Fn(&str, u32, u32),
+) -> Result<image::RgbaImage, String> {
+    expand_fits(width, height, img.width(), img.height(), x, y)?;
+    Ok(match mode {
+        "ai" => {
+            let mut out = ai::outpaint_lama(data, img, width, height, x, y, &|d, t| report("", d, t))?;
+            // the strips already held the colour, this adds the picture's grain
+            ai::hold_edge_colour(&mut out, img, x, y, 0);
+            out
+        }
+        // LaMa lays out the border, Stable Diffusion redraws it (see diffusion.rs)
+        "hq" => {
+            if let Some(e) = expand_model_missing(data, mode) {
+                return Err(e.into());
+            }
+            let mut laid = ai::outpaint_lama(data, img, width, height, x, y, &|d, t| report("layout", d, t))?;
+            ai::check_stop()?;
+            // Stable Diffusion loads its files for every run, that takes a few seconds
+            report("loading", 0, 0);
+            // SD may blend a bit further into the picture than LaMa (it's drawn at a
+            // lower resolution, a wider fade hides that)
+            let band = ((width.min(height) as f32 * 0.02).round() as u32).clamp(8, 48);
+            if people {
+                // LaMa's layout blends into the picture's edge: put the picture back
+                // as it was, people mode never touches it
+                image::imageops::replace(&mut laid, img, x as i64, y as i64);
+                let mut out = diffusion::refine_people(
+                    &ai::model_path(data, ai::Model::Sd15),
+                    &laid,
+                    (x, y, img.width(), img.height()),
+                    band,
+                    seed,
+                    &|d, t| report("detail", d, t),
+                )?;
+                // SD tints and darkens a plain backdrop too
+                ai::hold_edge_colour(&mut out, img, x, y, 0);
+                return Ok(out);
+            }
+            let mut out = diffusion::refine(
+                &ai::model_path(data, ai::Model::Sd15),
+                &laid,
+                (x, y, img.width(), img.height()),
+                band,
+                seed,
+                &|d, t| report("detail", d, t),
+            )?;
+            ai::hold_edge_colour(&mut out, img, x, y, band);
+            out
+        }
+        "blur" => edit::expand_blur(img, width, height, x, y),
+        other => return Err(format!("unknown expand mode '{other}'")),
+    })
+}
 
 /// "Stop" while an expand runs: it ends at the next strip or step with ai::STOPPED.
 #[tauri::command]
@@ -7834,8 +7952,8 @@ async fn edit_expand(
         return Err("That size is out of range.".into());
     }
     let data = app_data(&app)?;
-    EXPAND_RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
-    ai::STOP.store(false, std::sync::atomic::Ordering::SeqCst);
+    // (the phone may be expanding a picture on this PC)
+    let claim = claim_expand().ok_or("The phone is expanding a picture on this PC right now. Try again when it's done.")?;
     let counter = app.clone();
     let res = tauri::async_runtime::spawn_blocking(move || {
         let mut img = edit::decode_rgba(&image_b64)?;
@@ -7845,82 +7963,26 @@ async fn edit_expand(
                 img = image::imageops::resize(&img, fw, fh, image::imageops::FilterType::Lanczos3);
             }
         }
-        if x + img.width() > width || y + img.height() > height {
-            return Err("The image doesn't fit on that canvas.".into());
-        }
-        let out = match mode.as_str() {
-            "ai" => {
-                // "3 / 8" in the editor's busy note, a big picture takes a while
-                let report = |done: u32, total: u32| {
-                    use tauri::Emitter;
-                    part(f64::from(done) / f64::from(total.max(1)));
-                    let _ = app.emit("expand-progress", serde_json::json!({ "done": done, "total": total }));
-                };
-                let mut out = ai::outpaint_lama(&data, &img, width, height, x, y, &report)?;
-                // the strips already held the colour, this adds the picture's grain
-                ai::hold_edge_colour(&mut out, &img, x, y, 0);
-                out
+        // "3 / 8" in the editor's busy note, a big picture takes a while. HQ: the layout
+        // is the first half of the bar, the detail the second (like the phone's)
+        let report = |phase: &str, done: u32, total: u32| {
+            use tauri::Emitter;
+            if phase.is_empty() {
+                part(f64::from(done) / f64::from(total.max(1)));
+                let _ = app.emit("expand-progress", serde_json::json!({ "done": done, "total": total }));
+                return;
             }
-            // LaMa lays out the border, Stable Diffusion redraws it (see diffusion.rs)
-            "hq" => {
-                if !ai::model_ready(&data, ai::Model::Sd15) {
-                    return Err("The HQ model isn't downloaded yet.".into());
-                }
-                let report = |phase: &str, done: u32, total: u32| {
-                    use tauri::Emitter;
-                    // the layout is the first half, the detail the second (like the editor's bar)
-                    if total > 0 {
-                        let half = f64::from(done) / f64::from(total) / 2.0;
-                        part(if phase == "detail" { 0.5 + half } else { half });
-                    }
-                    let _ = app.emit(
-                        "expand-progress",
-                        serde_json::json!({ "phase": phase, "done": done, "total": total }),
-                    );
-                };
-                let mut laid = ai::outpaint_lama(&data, &img, width, height, x, y, &|d, t| report("layout", d, t))?;
-                ai::check_stop()?;
-                // Stable Diffusion loads its files for every run, that takes a few seconds
-                report("loading", 0, 0);
-                if people == Some(true) {
-                    // LaMa's layout blends into the picture's edge: put the picture back
-                    // as it was, people mode never touches it
-                    image::imageops::replace(&mut laid, &img, x as i64, y as i64);
-                    let band = ((width.min(height) as f32 * 0.02).round() as u32).clamp(8, 48);
-                    let mut out = diffusion::refine_people(
-                        &ai::model_path(&data, ai::Model::Sd15),
-                        &laid,
-                        (x, y, img.width(), img.height()),
-                        band,
-                        seed.unwrap_or(7),
-                        &|d, t| report("detail", d, t),
-                    )?;
-                    // SD tints and darkens a plain backdrop too
-                    ai::hold_edge_colour(&mut out, &img, x, y, 0);
-                    return edit::encode_png_data_url(&out);
-                }
-                // SD may blend a bit further into the picture than LaMa (it's drawn at a
-                // lower resolution, a wider fade hides that)
-                let band = ((width.min(height) as f32 * 0.02).round() as u32).clamp(8, 48);
-                let mut out = diffusion::refine(
-                    &ai::model_path(&data, ai::Model::Sd15),
-                    &laid,
-                    (x, y, img.width(), img.height()),
-                    band,
-                    seed.unwrap_or(7),
-                    &|d, t| report("detail", d, t),
-                )?;
-                ai::hold_edge_colour(&mut out, &img, x, y, band);
-                out
+            if total > 0 {
+                let half = f64::from(done) / f64::from(total) / 2.0;
+                part(if phase == "detail" { 0.5 + half } else { half });
             }
-            "blur" => edit::expand_blur(&img, width, height, x, y),
-            other => return Err(format!("unknown expand mode '{other}'")),
+            let _ = app.emit("expand-progress", serde_json::json!({ "phase": phase, "done": done, "total": total }));
         };
+        let out = expand_picture(&data, &img, width, height, x, y, &mode, seed.unwrap_or(7), people == Some(true), &report)?;
         edit::encode_png_data_url(&out)
     })
     .await;
-    EXPAND_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
-    ai::STOP.store(false, std::sync::atomic::Ordering::SeqCst);
+    drop(claim);
     let res = res.map_err(|e| e.to_string())?;
     // the window comes with the next try (not after a stop or an error)
     if res.is_ok() && run < runs {
@@ -9297,6 +9359,20 @@ fn restore_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
             .map(|(_, w)| w)
             .next()
     });
+    // the panic key's own tray icon goes again (Close to tray keeps its own)
+    if PANIC_TRAY.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        let tray_on = app.try_state::<CloseToTray>().is_some_and(|f| f.0.load(std::sync::atomic::Ordering::Relaxed));
+        if !tray_on {
+            app.remove_tray_by_id(TRAY_ID);
+        }
+    }
+    // what the panic key hid comes back too (locked)
+    let hidden: Vec<String> = std::mem::take(&mut *PANIC_HIDDEN.lock().unwrap_or_else(|e| e.into_inner()));
+    for label in hidden {
+        if let Some(h) = app.get_webview_window(&label) {
+            let _ = h.show();
+        }
+    }
     match w {
         Some(w) => {
             let _ = w.show();
@@ -10963,6 +11039,8 @@ fn set_close_to_tray(app: AppHandle, db: State<Db>, on: bool) -> Result<(), Stri
         flag.0.store(on, std::sync::atomic::Ordering::Relaxed);
     }
     if on {
+        // (the panic key's tray icon is the setting's from now on)
+        PANIC_TRAY.store(false, std::sync::atomic::Ordering::Relaxed);
         build_tray(&app).map_err(map_err)?;
     } else {
         app.remove_tray_by_id(TRAY_ID);
@@ -11461,13 +11539,96 @@ fn unlock_recovery(db: State<Db>, dek_state: State<DekState>, code: String) -> R
 #[tauri::command]
 fn lock(app: AppHandle, dek_state: State<DekState>) -> Result<(), String> {
     *dek_state.lock().map_err(map_err)? = None;
-    bridge::forget_watermarks(&app);
-    notes::lock_now(&app);
+    lock_rest(&app);
+    Ok(())
+}
+
+/// What a lock does besides the data key: the phone's jobs, the notes, the video in its
+/// own window.
+fn lock_rest(app: &AppHandle) {
+    bridge::forget_watermarks(app);
+    notes::lock_now(app);
     for (label, w) in app.webview_windows() {
         if label.starts_with("popout-pip-") {
             let _ = w.close();
         }
     }
+}
+
+/* ---- the panic key ----------------------------------------------------- */
+
+/// The tray icon is only there for the panic key (Close to tray is off): it goes again
+/// with the next restore_window.
+static PANIC_TRAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The windows the panic key hid: they come back with the next restore_window.
+static PANIC_HIDDEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The panic key was pressed (anywhere in Windows): what plays stops, MiColl locks (with
+/// a password) and every window hides. Back from the tray or a second start, locked.
+fn panic_now(app: &AppHandle) {
+    for (_, w) in app.webview_windows() {
+        let _ = w.eval("document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})");
+    }
+    let has_password = app
+        .try_state::<Db>()
+        .and_then(|db| db::get_setting(&db.conn(), "lock_pw_hash").ok().flatten())
+        .is_some_and(|s| !s.is_empty());
+    if has_password {
+        // the key goes right now, not when the window gets to it
+        if let Some(dek) = app.try_state::<DekState>() {
+            if let Ok(mut d) = dek.lock() {
+                *d = None;
+            }
+        }
+        lock_rest(app);
+    }
+    // the windows show their lock screen (TraySync.tsx, as from the tray's Lock)
+    for label in app.webview_windows().into_keys().filter(|l| is_app_window(l)) {
+        let _ = app.emit_to(label.as_str(), "micoll://lock", ());
+    }
+    let mut hid = PANIC_HIDDEN.lock().unwrap_or_else(|e| e.into_inner());
+    for (label, w) in app.webview_windows() {
+        if w.is_visible().unwrap_or(false) && w.hide().is_ok() && !hid.contains(&label) {
+            hid.push(label);
+        }
+    }
+    // a way back even with Close to tray off: the tray icon, until MiColl is back
+    if app.tray_by_id(TRAY_ID).is_none() && build_tray(app).is_ok() {
+        PANIC_TRAY.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PanicKey {
+    /// "ctrl+alt+l", "" = off
+    combo: String,
+    /// why it isn't on (another program has it)
+    error: Option<String>,
+}
+
+#[tauri::command]
+fn get_panic_hotkey() -> PanicKey {
+    let (combo, error) = panic_key::status();
+    PanicKey { combo, error }
+}
+
+/// Another panic key ("" = off). When Windows won't take it the old one stays.
+#[tauri::command]
+fn set_panic_hotkey(db: State<Db>, combo: String) -> Result<(), String> {
+    let combo = combo.trim().to_ascii_lowercase();
+    #[cfg(windows)]
+    {
+        let (old, _) = panic_key::status();
+        if let Err(e) = panic_key::change(&combo) {
+            if old != combo {
+                let _ = panic_key::change(&old);
+            }
+            return Err(e);
+        }
+    }
+    db::set_setting(&db.conn(), panic_key::SETTING, &combo).map_err(map_err)?;
     Ok(())
 }
 
@@ -13193,7 +13354,7 @@ fn import_template(
 fn import_template_file(app: AppHandle, path: String) -> Result<TemplatePreview, String> {
     // not read at all when it's too big (template::parse says so too)
     let size = std::fs::metadata(&path).map_err(|e| format!("Couldn't read {path}: {e}"))?.len();
-    if size > template::MAX_BYTES {
+    if template::SIZE_LIMIT_ON && size > template::MAX_BYTES {
         return Err(format!("This template is too big (over {} MB).", template::MAX_BYTES / (1024 * 1024)));
     }
     let json = std::fs::read_to_string(&path).map_err(|e| format!("Couldn't read {path}: {e}"))?;
@@ -14648,6 +14809,16 @@ pub fn run() {
                     Err(e) => crate::elog!("micoll: tray icon unavailable: {e}"),
                 }
             }
+            // the panic key (Settings › Shortcuts), Ctrl+Alt+L unless changed, "" = off
+            #[cfg(windows)]
+            {
+                let combo = db::get_setting(&conn, panic_key::SETTING).ok().flatten().unwrap_or_else(|| panic_key::DEFAULT.to_string());
+                let handle = app.handle().clone();
+                panic_key::start(combo, move || {
+                    let h = handle.clone();
+                    let _ = handle.run_on_main_thread(move || panic_now(&h));
+                });
+            }
             // started with Windows: quietly in the tray, or minimized without it
             if let Some(main) = main_window.filter(|_| !in_tray) {
                 main.show()?;
@@ -15004,6 +15175,8 @@ pub fn run() {
             bulk_versions_add,
             set_password,
             has_password,
+            get_panic_hotkey,
+            set_panic_hotkey,
             verify_password,
             encryption_state,
             enable_encryption,

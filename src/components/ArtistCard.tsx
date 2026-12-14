@@ -37,7 +37,7 @@ import { RubyCardFrame, RubyCardFx, RubyCardScreen, RUBY_CARD_CLIP } from "@/com
 import { BackupMark } from "@/components/BackupMark";
 import { CreatorDetails } from "@/components/CreatorDetails";
 import { PlatformCheck } from "@/components/ThemeCheck";
-import { useFx } from "@/lib/fx";
+import { useFx, useFxLive } from "@/lib/fx";
 import { useCyberFrame } from "@/lib/cyberFrame";
 import { useSakuraFrame } from "@/lib/sakuraFrame";
 import { useIriFrame } from "@/lib/iriFrame";
@@ -342,6 +342,73 @@ function CyberPin({ fill, faceted, glow }: { fill: string; faceted?: boolean; gl
   );
 }
 
+/** How long one glitch of the cyberpunk pin lasts, and the quiet time between two. */
+const PIN_BURST_MS = 1200;
+const pinWait = () => 25_000 + Math.random() * 50_000;
+
+/**
+ * The cyberpunk pin: the yellow pin stands still, and now and then (every 25-75 s, at
+ * random, each card on its own clock) it glitches for a moment: RGB split ghosts, a jitter,
+ * slivers. No timer while the app idles or the card effects are off.
+ */
+function CyberCardPin() {
+  const live = useFxLive("cards");
+  const [burst, setBurst] = useState(false);
+  useEffect(() => {
+    if (!live) return;
+    const t = window.setTimeout(() => setBurst((b) => !b), burst ? PIN_BURST_MS : pinWait());
+    return () => window.clearTimeout(t);
+  }, [live, burst]);
+  const on = burst && live;
+  return (
+    <div className="relative h-9 w-9">
+      {on && (
+        <>
+          {/* magenta - bottom left */}
+          <div
+            className="absolute inset-0 mix-blend-screen"
+            style={{ transform: "translate(-2px,2px)", ...flicker("micoll-flicker 0.45s steps(2) infinite", 0.75) }}
+          >
+            <CyberPin fill="fill-[#ff2bd6]" />
+          </div>
+          {/* cyan - top right */}
+          <div
+            className="absolute inset-0 mix-blend-screen"
+            style={{ transform: "translate(2px,-2px)", ...flicker("micoll-flicker 0.35s steps(2) 0.1s infinite", 0.75) }}
+          >
+            <CyberPin fill="fill-[#00e5ff]" />
+          </div>
+        </>
+      )}
+      {/* yellow pin, jitters only during a glitch */}
+      <div className="absolute inset-0" style={on ? { animation: "micoll-icon-glitch 0.6s infinite" } : undefined}>
+        <CyberPin fill="fill-[#fcee0a]" faceted glow="drop-shadow-[0_0_5px_rgba(252,238,10,0.85)]" />
+      </div>
+      {on && (
+        <>
+          {/* glitch slivers top right and bottom left */}
+          <span
+            className="absolute right-0 top-1 h-[2px] w-3.5 bg-[#00e5ff]"
+            style={flicker("micoll-flicker 0.3s steps(2) infinite", 0.9)}
+          />
+          <span
+            className="absolute right-1 top-2 h-[2px] w-2 bg-[#fcee0a]"
+            style={flicker("micoll-flicker 0.4s steps(2) 0.1s infinite", 0.7)}
+          />
+          <span
+            className="absolute bottom-2 left-0 h-[2px] w-3.5 bg-[#ff2bd6]"
+            style={flicker("micoll-flicker 0.35s steps(2) 0.15s infinite", 0.9)}
+          />
+          <span
+            className="absolute bottom-3 left-1 h-[2px] w-2 bg-[#00e5ff]"
+            style={flicker("micoll-flicker 0.5s steps(2) 0.05s infinite", 0.7)}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
 /** A flicker animation + opacity for an inline style. */
 const flicker = (anim: string, o: number): React.CSSProperties =>
   ({ animation: anim, "--fx-o": o }) as React.CSSProperties;
@@ -525,50 +592,7 @@ function CardPin({ accent }: { accent: string }) {
       </svg>
     );
   }
-  if (accent === "cyberpunk") {
-    // RGB split: cyan ghost top right, magenta ghost bottom left, yellow pin jittering on
-    // top
-    return (
-      <div className="relative h-9 w-9">
-        {/* magenta - bottom left */}
-        <div
-          className="absolute inset-0 mix-blend-screen"
-          style={{ transform: "translate(-2px,2px)", ...flicker("micoll-flicker 2.3s steps(2) 0.3s infinite", 0.75) }}
-        >
-          <CyberPin fill="fill-[#ff2bd6]" />
-        </div>
-        {/* cyan - top right */}
-        <div
-          className="absolute inset-0 mix-blend-screen"
-          style={{ transform: "translate(2px,-2px)", ...flicker("micoll-flicker 1.7s steps(2) infinite", 0.75) }}
-        >
-          <CyberPin fill="fill-[#00e5ff]" />
-        </div>
-        {/* yellow pin */}
-        <div className="absolute inset-0" style={{ animation: "micoll-icon-glitch 3.4s infinite" }}>
-          <CyberPin fill="fill-[#fcee0a]" faceted glow="drop-shadow-[0_0_5px_rgba(252,238,10,0.85)]" />
-        </div>
-        {/* glitch slivers top right */}
-        <span
-          className="absolute right-0 top-1 h-[2px] w-3.5 bg-[#00e5ff]"
-          style={flicker("micoll-flicker 1.4s steps(2) infinite", 0.9)}
-        />
-        <span
-          className="absolute right-1 top-2 h-[2px] w-2 bg-[#fcee0a]"
-          style={flicker("micoll-flicker 2.1s steps(2) 0.5s infinite", 0.7)}
-        />
-        {/* glitch slivers bottom left */}
-        <span
-          className="absolute bottom-2 left-0 h-[2px] w-3.5 bg-[#ff2bd6]"
-          style={flicker("micoll-flicker 1.9s steps(2) 0.6s infinite", 0.9)}
-        />
-        <span
-          className="absolute bottom-3 left-1 h-[2px] w-2 bg-[#00e5ff]"
-          style={flicker("micoll-flicker 2.6s steps(2) 0.2s infinite", 0.7)}
-        />
-      </div>
-    );
-  }
+  if (accent === "cyberpunk") return <CyberCardPin />;
   // basic accents: pushpin in the brand color
   return <Pushpin head="fill-brand-500" skirt="fill-brand-700" />;
 }
@@ -1330,11 +1354,11 @@ function ArtistCardBase({
             "!from-transparent !via-transparent [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_0_10px_rgba(0,0,0,0.7)]",
           // corruptruby frame: clear of the mark on the bottom edge
           rubyFrame && "z-[16] !pb-[15%]",
-          // cyberpunk frame: above the contact pins on the bottom edge (bottom is a % of
-          // the height, like the pins), the dark floor goes on below it to the edge
+          // cyberpunk frame: just above the frame's lower trace (y 457 of 480, bottom is a %
+          // of the height like the frame), the dark floor goes on below it to the edge
           cyberFrame &&
             cn(
-              "!bottom-[7%] !pb-1 after:absolute after:inset-x-0 after:top-full after:h-screen after:content-['']",
+              "!bottom-[5.5%] !pb-1.5 after:absolute after:inset-x-0 after:top-full after:h-screen after:content-['']",
               cardMeta ? "after:bg-black/85" : "after:bg-black/65",
             ),
           // with hidden names fade the whole shadow with the text

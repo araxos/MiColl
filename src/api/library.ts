@@ -1353,6 +1353,21 @@ export async function hasPassword(): Promise<boolean> {
   return invoke<boolean>("has_password");
 }
 
+/** The panic key (anywhere in Windows): its combo ("" = off) and why it isn't on. */
+export interface PanicKey {
+  combo: string;
+  error: string | null;
+}
+
+export async function getPanicHotkey(): Promise<PanicKey> {
+  return invoke<PanicKey>("get_panic_hotkey");
+}
+
+/** Another panic key ("" = off). Rejects when Windows won't take it (the old one stays). */
+export async function setPanicHotkey(combo: string): Promise<void> {
+  return invoke<void>("set_panic_hotkey", { combo });
+}
+
 /** Verify a password (always true when none is set). */
 export async function verifyPassword(password: string): Promise<boolean> {
   return invoke<boolean>("verify_password", { password });
