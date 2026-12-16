@@ -24,7 +24,7 @@ import { BulkVersionsDialog } from "@/components/BulkVersionsDialog";
 import { useData } from "@/store";
 import { useActions } from "@/actions";
 import { useSlideshowMenu } from "@/components/AddToSlideshow";
-import { KEEP_FOLDERS_KEY, folderPathOf, setRewardCover, exportFiles, createReward, createMissingReward, importWishCover, ensurePeriod, ensureCustomPeriod, moveRewards, mergeRewards, setWallpaperSlideshow, getSetting, setSetting, sdAvailable, sdMark, sdBackupDrop, setRewardCollabs, setRewardsExtra, setRewardsPartial, setRewardsTier, setRewardsAccess, setRewardNotes, setRewardsCardNote, CARD_NOTE_MAX, rewardVersionCount, deleteRewardVersions, bulkVersionsPlan, bulkVersionsAdd, type BulkVersionPlan, type MoveProgress, type SdMode } from "@/api/library";
+import { KEEP_FOLDERS_KEY, folderPathOf, setRewardCover, exportFiles, createReward, createMissingReward, importWishCover, ensurePeriod, ensureCustomPeriod, moveRewards, mergeRewards, setWallpaperSlideshow, getSetting, setSetting, sdAvailable, sdMark, sdBackupDrop, setRewardCollabs, setRewardsExtra, setRewardsPartial, setRewardsTier, setRewardsAccess, setRewardNotes, setRewardsCardNote, CARD_NOTE_MAX, changeRewardsTags, rewardVersionCount, deleteRewardVersions, bulkVersionsPlan, bulkVersionsAdd, type BulkVersionPlan, type MoveProgress, type SdMode } from "@/api/library";
 import { isTauri } from "@/lib/tauri";
 import { useCardSize } from "@/lib/useCardSize";
 import { useDragOut } from "@/lib/dragOut";
@@ -39,8 +39,11 @@ import { CollabPicker } from "@/components/CollabPicker";
 import { TierDialog } from "@/components/TierDialog";
 import { creatorTiers, sortByTier } from "@/lib/tier";
 import { setTierSort, useTierSort } from "@/lib/tierSort";
+import { useRewardTagChips } from "@/lib/rewardTagChips";
 import { accessLabel, accessMenu, type Access } from "@/lib/access";
-import { ArrowDownWideNarrow, CircleDollarSign } from "lucide-react";
+import { ArrowDownWideNarrow, CircleDollarSign, Tags } from "lucide-react";
+import { TagDialog } from "@/components/TagDialog";
+import { tagsPath } from "@/lib/tagsPath";
 import { TileGate } from "@/components/TileGate";
 
 const MEDIA_EXTS = [
@@ -133,6 +136,7 @@ export function RewardGrid({
   // creator's order for the platform (Details → Tiers), else numbered ones up from Tier 1,
   // extras at the end. Settings can turn the tier part off (the order they have stays)
   const tierSort = useTierSort();
+  const tagChips = useRewardTagChips();
   const items = useMemo(() => {
     if (!tierSort) return extrasLast(itemsIn);
     const orders = new Map<string, string[]>();
@@ -811,6 +815,33 @@ export function RewardGrid({
     }
   };
 
+  // Mark › Tags (right-click or the selection bar): added / removed on all of them
+  const [tagPick, setTagPick] = useState<{ ids: string[]; tags: string[][] } | null>(null);
+  const [tagBusy, setTagBusy] = useState(false);
+  const openTags = (ids: string[]) => {
+    if (!ids.length) return;
+    const tags = ids.map((id) => items.find((it) => it.reward.id === id)?.reward.tags ?? []);
+    setTagPick({ ids, tags });
+  };
+  const saveTags = async (add: string[], remove: string[]) => {
+    if (!tagPick) return;
+    if (!add.length && !remove.length) {
+      setTagPick(null);
+      return;
+    }
+    setTagBusy(true);
+    try {
+      const n = await changeRewardsTags(tagPick.ids, add, remove);
+      await refresh();
+      if (tagPick.ids.length > 1) showToast({ tone: "success", title: tf("Tags changed on {n}", { n }) });
+      setTagPick(null);
+    } catch (e) {
+      showToast({ tone: "error", title: t("Couldn\u2019t change that"), detail: `${e}` });
+    } finally {
+      setTagBusy(false);
+    }
+  };
+
   // the tier dialog (right-click "Tier…" or the selection bar)
   const [tierPick, setTierPick] = useState<{ ids: string[]; current: string | null } | null>(null);
   const [tierBusy, setTierBusy] = useState(false);
@@ -1055,6 +1086,12 @@ export function RewardGrid({
                   icon: <MessageSquareText className="h-4 w-4" />,
                   hint: r.cardNote ?? undefined,
                   onClick: () => openCardNote(groupIds(r)),
+                },
+                // tags to find it across creators (Start › Tags)
+                {
+                  label: r.tags?.length ? t("Edit tags…") : t("Add tags…"),
+                  icon: <Tags className="h-4 w-4" />,
+                  onClick: () => openTags(groupIds(r)),
                 },
                 ...(r.cardNote
                   ? [
@@ -1434,6 +1471,18 @@ export function RewardGrid({
           {t("Tier")}
         </button>
         <button
+          onClick={() => openTags([...selected])}
+          disabled={selected.size === 0}
+          className={cn(
+            "inline-flex items-center gap-1.5 px-3 py-1.5 text-sm transition-colors disabled:opacity-40",
+            control,
+          )}
+          title={t("Add or remove tags on the selected rewards")}
+        >
+          <Tags className="h-4 w-4" />
+          {t("Tags")}
+        </button>
+        <button
           onClick={renameSelection}
           disabled={selected.size === 0}
           className={cn(
@@ -1528,6 +1577,8 @@ export function RewardGrid({
               index={i}
               aspect={shape.aspect}
               layoutKey={layoutKey}
+              showTags={tagChips}
+              onTag={(tag) => navigate(tagsPath([tag]))}
               onOpen={() => openReward(reward, monthId)}
               onAdd={backed && !borrowed ? () => void addToReward(reward) : undefined}
               onContextMenu={(e) => rewardMenu(e, reward, monthId)}
@@ -1747,6 +1798,15 @@ export function RewardGrid({
           />
         )}
       </AnimatePresence>
+
+      {tagPick && (
+        <TagDialog
+          rewardTags={tagPick.tags}
+          busy={tagBusy}
+          onSave={(add, remove) => void saveTags(add, remove)}
+          onCancel={() => setTagPick(null)}
+        />
+      )}
 
       {tierPick && (
         <TierDialog

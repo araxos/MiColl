@@ -103,6 +103,9 @@ pub struct Reward {
     pub notes: Option<String>,
     /// A short note shown on the card under the tier ("Bonus PSD"), CARD_NOTE_MAX long.
     pub card_note: Option<String>,
+    /// The user's tags ("2B", "Bunny", "Halloween"), to find rewards across creators.
+    /// Stored as a JSON array in rewards.tags, a rescan keeps them.
+    pub tags: Vec<String>,
     /// Number of media files (from a column, so the dashboard doesn't need image rows).
     pub image_count: i64,
     /// MiSD: queued for the next move.
@@ -789,6 +792,7 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     let _ = conn.execute("ALTER TABLE rewards ADD COLUMN tier TEXT", []);
     let _ = conn.execute("ALTER TABLE rewards ADD COLUMN notes TEXT", []);
     let _ = conn.execute("ALTER TABLE rewards ADD COLUMN card_note TEXT", []);
+    let _ = conn.execute("ALTER TABLE rewards ADD COLUMN tags TEXT", []);
     // tier lists from before tiers had a platform: give each one its platform
     place_legacy_tiers(conn)?;
     let _ = conn.execute(
@@ -2430,6 +2434,115 @@ pub fn set_rewards_card_note(conn: &Connection, ids: &[i64], note: Option<&str>)
     Ok(n)
 }
 
+/* ---- Reward tags ------------------------------------------------------ */
+
+/// The longest tag, in characters.
+pub const TAG_MAX: usize = 40;
+/// The most tags one reward keeps.
+pub const TAGS_PER_REWARD: usize = 50;
+
+/// A reward's tags from the rewards.tags column (NULL, broken JSON = none).
+pub fn tags_from_json(raw: Option<String>) -> Vec<String> {
+    raw.and_then(|j| serde_json::from_str::<Vec<String>>(&j).ok()).unwrap_or_default()
+}
+
+/// One tag as stored: spaces trimmed and squeezed, no commas (they split tags in the
+/// editor), at most TAG_MAX long. None if nothing is left.
+pub fn clean_tag(tag: &str) -> Option<String> {
+    let words: Vec<&str> = tag.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !w.is_empty()).collect();
+    let t: String = words.join(" ").chars().take(TAG_MAX).collect::<String>().trim_end().to_string();
+    (!t.is_empty()).then_some(t)
+}
+
+/// Every tag in the library with how many rewards carry it, the most used first.
+/// The spelling is the first one met ("bunny" and "Bunny" count as one tag).
+pub fn reward_tag_counts(conn: &Connection) -> rusqlite::Result<Vec<(String, u32)>> {
+    use std::collections::HashMap;
+    let mut stmt = conn.prepare("SELECT tags FROM rewards WHERE tags IS NOT NULL ORDER BY id")?;
+    let rows = stmt.query_map([], |r| r.get::<_, Option<String>>(0))?;
+    let mut order: Vec<String> = Vec::new();
+    let mut counts: HashMap<String, (usize, u32)> = HashMap::new();
+    for raw in rows {
+        for tag in tags_from_json(raw?) {
+            let key = tag.to_lowercase();
+            match counts.get_mut(&key) {
+                Some((_, n)) => *n += 1,
+                None => {
+                    counts.insert(key, (order.len(), 1));
+                    order.push(tag);
+                }
+            }
+        }
+    }
+    let mut out: Vec<(String, u32)> = order
+        .into_iter()
+        .map(|t| {
+            let n = counts[&t.to_lowercase()].1;
+            (t, n)
+        })
+        .collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+    Ok(out)
+}
+
+/// The tags cleaned, without doubles (case ignored), in the library's spelling when the
+/// tag is already used elsewhere ("bunny" becomes the "Bunny" other rewards have).
+fn tidy_tags(known: &std::collections::HashMap<String, String>, tags: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in tags.iter().filter_map(|t| clean_tag(t)) {
+        let t = known.get(&t.to_lowercase()).cloned().unwrap_or(t);
+        if !out.iter().any(|o| o.to_lowercase() == t.to_lowercase()) {
+            out.push(t);
+        }
+    }
+    out.truncate(TAGS_PER_REWARD);
+    out
+}
+
+fn known_tag_spellings(conn: &Connection) -> rusqlite::Result<std::collections::HashMap<String, String>> {
+    Ok(reward_tag_counts(conn)?.into_iter().map(|(t, _)| (t.to_lowercase(), t)).collect())
+}
+
+fn write_reward_tags(conn: &Connection, id: i64, tags: &[String]) -> rusqlite::Result<usize> {
+    let json = (!tags.is_empty()).then(|| serde_json::to_string(tags).unwrap_or_default());
+    conn.execute(
+        "UPDATE rewards SET tags = ?2 WHERE id = ?1 AND coalesce(tags, '') <> coalesce(?2, '')",
+        params![id, json],
+    )
+}
+
+fn read_reward_tags(conn: &Connection, id: i64) -> rusqlite::Result<Option<Vec<String>>> {
+    conn.query_row("SELECT tags FROM rewards WHERE id = ?1", params![id], |r| r.get(0))
+        .optional()
+        .map(|o| o.map(tags_from_json))
+}
+
+/// Give rewards exactly these tags (an empty list clears them). Returns how many changed.
+pub fn set_rewards_tags(conn: &Connection, ids: &[i64], tags: &[String]) -> rusqlite::Result<u32> {
+    let known = known_tag_spellings(conn)?;
+    let tags = tidy_tags(&known, tags);
+    let mut n = 0u32;
+    for id in ids {
+        n += write_reward_tags(conn, *id, &tags)? as u32;
+    }
+    Ok(n)
+}
+
+/// Add and remove tags on several rewards, each keeps its other tags (case ignored).
+/// Returns how many changed.
+pub fn change_rewards_tags(conn: &Connection, ids: &[i64], add: &[String], remove: &[String]) -> rusqlite::Result<u32> {
+    let known = known_tag_spellings(conn)?;
+    let gone: Vec<String> = remove.iter().filter_map(|t| clean_tag(t)).map(|t| t.to_lowercase()).collect();
+    let mut n = 0u32;
+    for id in ids {
+        let Some(mut tags) = read_reward_tags(conn, *id)? else { continue };
+        tags.retain(|t| !gone.contains(&t.to_lowercase()));
+        tags.extend(add.iter().cloned());
+        n += write_reward_tags(conn, *id, &tidy_tags(&known, &tags))? as u32;
+    }
+    Ok(n)
+}
+
 /// Set a month card's notes. Blank clears them.
 pub fn set_period_notes(conn: &Connection, id: i64, notes: Option<&str>) -> rusqlite::Result<()> {
     let notes = notes.map(str::trim).filter(|n| !n.is_empty());
@@ -3630,7 +3743,7 @@ pub fn get_library(conn: &Connection) -> rusqlite::Result<Vec<Artist>> {
                     r.is_extra, r.is_partial, coalesce(nullif(trim(r.tier), ''), p.tier), r.notes,
                     nullif(trim(r.tier), '') IS NULL AND p.tier IS NOT NULL,
                     coalesce(r.access, p.access), r.access IS NULL AND p.access IS NOT NULL,
-                    r.card_note
+                    r.card_note, r.tags
              FROM reward_collabs c
              JOIN rewards r  ON r.id = c.reward_id
              JOIN periods p  ON p.id = r.period_id
@@ -3663,6 +3776,7 @@ pub fn get_library(conn: &Connection) -> rusqlite::Result<Vec<Artist>> {
                         access_inherited: r.get::<_, i64>(32)? != 0,
                         notes: r.get(29)?,
                         card_note: r.get(33)?,
+                        tags: tags_from_json(r.get(34)?),
                         image_count: r.get(8)?,
                         sd_marked: r.get::<_, i64>(9)? == 1,
                         sd_volume: r.get(10)?,
@@ -3828,7 +3942,7 @@ pub fn get_library(conn: &Connection) -> rusqlite::Result<Vec<Artist>> {
                 let mut stmt = conn.prepare_cached(
                     "SELECT id, title, category, folder_path, cover_image, status, is_root, image_count,
                             sd_marked, sd_volume, cover_custom, sd_backup, sd_backup_at, fresh, wished,
-                            is_extra, is_partial, tier, notes, access, card_note
+                            is_extra, is_partial, tier, notes, access, card_note, tags
                      FROM rewards WHERE period_id = ?1
                      ORDER BY category IS NULL DESC, title COLLATE NOCASE",
                 )?;
@@ -3850,6 +3964,7 @@ pub fn get_library(conn: &Connection) -> rusqlite::Result<Vec<Artist>> {
                         access_inherited: false,
                         notes: r.get(18)?,
                         card_note: r.get(20)?,
+                        tags: tags_from_json(r.get(21)?),
                         image_count: r.get(7)?,
                         sd_marked: r.get::<_, i64>(8)? == 1,
                         sd_volume: r.get(9)?,
@@ -4373,6 +4488,103 @@ mod tests {
         let lib = get_library(&conn).unwrap();
         let r = &lib[0].periods[0].rewards;
         assert!(r.iter().any(|x| x.card_note.as_deref() == Some("a very long note tha")));
+    }
+
+    fn tag_fixture() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        for name in ["Nora", "Mira"] {
+            conn.execute("INSERT INTO artists(name) VALUES(?1)", [name]).unwrap();
+            let aid = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO periods(artist_id, platform, year, month, span, label, folder_path) VALUES(?1, 'P', 2026, 3, 1, 'm', ?2)",
+                params![aid, format!("C:/{name}/m")],
+            )
+            .unwrap();
+            let pid = conn.last_insert_rowid();
+            for t in ["One", "Two"] {
+                conn.execute(
+                    "INSERT INTO rewards(period_id, title, folder_path, image_count) VALUES(?1, ?2, ?3, 0)",
+                    params![pid, t, format!("C:/{name}/m/{t}")],
+                )
+                .unwrap();
+            }
+        }
+        conn
+    }
+
+    fn tags_of(conn: &Connection, id: i64) -> Vec<String> {
+        read_reward_tags(conn, id).unwrap().unwrap()
+    }
+
+    #[test]
+    fn tags_are_cleaned_and_never_doubled() {
+        assert_eq!(clean_tag("  Bunny   Girl ").as_deref(), Some("Bunny Girl"));
+        assert_eq!(clean_tag("a,b").as_deref(), Some("a b"));
+        assert_eq!(clean_tag(" , ").as_deref(), None);
+        assert_eq!(clean_tag(&"x".repeat(99)).map(|t| t.chars().count()), Some(TAG_MAX));
+
+        let conn = tag_fixture();
+        let tags = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(set_rewards_tags(&conn, &[1], &tags(&["Bunny", " bunny", "", "Halloween"])).unwrap(), 1);
+        assert_eq!(tags_of(&conn, 1), ["Bunny", "Halloween"]);
+        // the same tags again change nothing
+        assert_eq!(set_rewards_tags(&conn, &[1], &tags(&["Bunny", "Halloween"])).unwrap(), 0);
+        // the library's spelling wins on another reward
+        set_rewards_tags(&conn, &[3], &tags(&["BUNNY", "2B"])).unwrap();
+        assert_eq!(tags_of(&conn, 3), ["Bunny", "2B"]);
+        // the cap per reward
+        let many: Vec<String> = (0..80).map(|i| format!("t{i}")).collect();
+        set_rewards_tags(&conn, &[2], &many).unwrap();
+        assert_eq!(tags_of(&conn, 2).len(), TAGS_PER_REWARD);
+        // empty clears, the column goes back to NULL
+        set_rewards_tags(&conn, &[2], &[]).unwrap();
+        let raw: Option<String> = conn.query_row("SELECT tags FROM rewards WHERE id = 2", [], |r| r.get(0)).unwrap();
+        assert_eq!(raw, None);
+    }
+
+    #[test]
+    fn several_rewards_get_and_lose_tags_but_keep_their_own() {
+        let conn = tag_fixture();
+        let tags = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        set_rewards_tags(&conn, &[1], &tags(&["Bunny"])).unwrap();
+        set_rewards_tags(&conn, &[3], &tags(&["Maid"])).unwrap();
+        assert_eq!(change_rewards_tags(&conn, &[1, 3], &tags(&["Halloween"]), &[]).unwrap(), 2);
+        assert_eq!(tags_of(&conn, 1), ["Bunny", "Halloween"]);
+        assert_eq!(tags_of(&conn, 3), ["Maid", "Halloween"]);
+        change_rewards_tags(&conn, &[1, 3], &[], &tags(&["halloween", "maid"])).unwrap();
+        assert_eq!(tags_of(&conn, 1), ["Bunny"]);
+        assert!(tags_of(&conn, 3).is_empty());
+        // an id that isn't there is skipped
+        assert_eq!(change_rewards_tags(&conn, &[99], &tags(&["x"]), &[]).unwrap(), 0);
+    }
+
+    #[test]
+    fn the_library_counts_its_tags_and_loads_them() {
+        let conn = tag_fixture();
+        let tags = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        set_rewards_tags(&conn, &[1, 3, 4], &tags(&["Bunny"])).unwrap();
+        set_rewards_tags(&conn, &[2], &tags(&["Halloween", "2B"])).unwrap();
+        conn.execute("UPDATE rewards SET tags = 'not json' WHERE id = 4", []).unwrap();
+        assert_eq!(
+            reward_tag_counts(&conn).unwrap(),
+            [("Bunny".to_string(), 2), ("2B".to_string(), 1), ("Halloween".to_string(), 1)]
+        );
+        let lib = get_library(&conn).unwrap();
+        let all: Vec<(&str, &Vec<String>)> =
+            lib.iter().flat_map(|a| &a.periods).flat_map(|p| &p.rewards).map(|r| (r.title.as_str(), &r.tags)).collect();
+        assert!(all.contains(&("Two", &tags(&["Halloween", "2B"]))));
+        // broken JSON reads as no tags
+        assert_eq!(all.iter().filter(|(_, t)| t.is_empty()).count(), 1);
+    }
+
+    #[test]
+    fn tags_go_along_when_a_reward_moves() {
+        let conn = tag_fixture();
+        set_rewards_tags(&conn, &[1], &["Bunny".to_string()]).unwrap();
+        let other: i64 = conn.query_row("SELECT id FROM periods WHERE folder_path = 'C:/Mira/m'", [], |r| r.get(0)).unwrap();
+        move_reward(&conn, 1, other, "C:/Nora/m/One", "C:/Mira/m/One").unwrap();
+        assert_eq!(tags_of(&conn, 1), ["Bunny"]);
     }
 
     /// Replaced picked covers are remembered, the newest 3, without the one in use.

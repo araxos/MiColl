@@ -101,4 +101,12 @@ export const dict: Dict = {
   "{n} min#other": "{n} min",
   "after {n} minutes#one": "after {n} minute",
   "after {n} minutes#other": "after {n} minutes",
+  "Tags for {n} rewards#one": "Tags for {n} reward",
+  "Tags for {n} rewards#other": "Tags for {n} rewards",
+  "{n} tags#one": "{n} tag",
+  "{n} tags#other": "{n} tags",
+  "{n} wishes#one": "{n} wish",
+  "{n} wishes#other": "{n} wishes",
+  "{what} from {n} creators#one": "{what} from {n} creator",
+  "{what} from {n} creators#other": "{what} from {n} creators",
 };

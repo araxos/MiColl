@@ -21,6 +21,7 @@ import { UpscaleHost } from "@/components/UpscaleDialog";
 import { DUPLICATES_EVENT, type DuplicateScope } from "@/lib/duplicates";
 import { StartPage } from "@/pages/StartPage";
 import { WishlistPage } from "@/pages/WishlistPage";
+import { TagsPage } from "@/pages/TagsPage";
 import { FavoritesPage } from "@/pages/FavoritesPage";
 import { WallpaperHubPage } from "@/pages/WallpaperHubPage";
 import { NotesPage } from "@/pages/NotesPage";
@@ -398,6 +399,7 @@ export default function App() {
             <Routes>
               <Route path="/" element={<StartPage onLock={lockNow} />} />
               <Route path="/wishlist" element={<WishlistPage onLock={lockNow} />} />
+              <Route path="/tags" element={<TagsPage onLock={lockNow} />} />
               <Route path="/favorites" element={<FavoritesPage onLock={lockNow} />} />
               <Route path="/wallpapers" element={<WallpaperHubPage onLock={lockNow} />} />
               <Route path="/notes" element={<NotesPage onLock={lockNow} />} />

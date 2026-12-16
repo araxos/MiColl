@@ -250,6 +250,8 @@ pub fn mark_value(conn: &Connection, kind: &str, id: i64, field: &str) -> rusqli
         ("reward", "status") => "SELECT title, coalesce(status, '') FROM rewards WHERE id = ?1",
         ("reward", "notes") => "SELECT title, coalesce(notes, '') FROM rewards WHERE id = ?1",
         ("reward", "card_note") => "SELECT title, coalesce(card_note, '') FROM rewards WHERE id = ?1",
+        // the JSON array as stored, "" = no tags
+        ("reward", "tags") => "SELECT title, coalesce(tags, '') FROM rewards WHERE id = ?1",
         ("reward", "cover") => {
             "SELECT title, coalesce(cover_custom, 0) || '|' || coalesce(cover_image, '') FROM rewards WHERE id = ?1"
         }
@@ -278,6 +280,7 @@ pub fn set_mark_value(conn: &Connection, kind: &str, id: i64, field: &str, value
         ("reward", "status") => conn.execute("UPDATE rewards SET status = ?2 WHERE id = ?1", params![id, value]),
         ("reward", "notes") => conn.execute("UPDATE rewards SET notes = nullif(?2, '') WHERE id = ?1", params![id, value]),
         ("reward", "card_note") => conn.execute("UPDATE rewards SET card_note = nullif(?2, '') WHERE id = ?1", params![id, value]),
+        ("reward", "tags") => conn.execute("UPDATE rewards SET tags = nullif(?2, '') WHERE id = ?1", params![id, value]),
         ("reward", "cover") => {
             let (picked, path) = value.split_once('|').unwrap_or(("0", value));
             conn.execute(
@@ -632,7 +635,7 @@ mod tests {
         set_mark_value(&c, "reward", rid, "cover", &auto).unwrap();
         assert_eq!(val("reward", rid, "cover"), auto);
 
-        for (field, value) in [("tier", ""), ("tier", "Gold"), ("extra", "1"), ("partial", "1"), ("status", "missing"), ("notes", "PSD missing")] {
+        for (field, value) in [("tier", ""), ("tier", "Gold"), ("extra", "1"), ("partial", "1"), ("status", "missing"), ("notes", "PSD missing"), ("tags", r#"["Bunny","2B"]"#), ("tags", "")] {
             set_mark_value(&c, "reward", rid, field, value).unwrap();
             assert_eq!(val("reward", rid, field), value, "{field}");
         }

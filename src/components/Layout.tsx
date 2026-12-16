@@ -106,6 +106,8 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
   const onWallpapers = location.pathname.startsWith("/wallpapers");
   const onNotes = location.pathname.startsWith("/notes");
   const onAchievements = location.pathname.startsWith("/achievements");
+  const onTags = location.pathname.startsWith("/tags");
+  const onWishlist = location.pathname.startsWith("/wishlist");
   const irid = accent === "iridescent";
   // no OS title bar (decorations off), the header is the drag region
   const customChrome = true;
@@ -177,7 +179,7 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
         {/* the page's name is the home button: the dashboard, or the top of the page when
             already there. Only the text dims on hover */}
         <button
-          onClick={onWallpapers || onNotes || onAchievements ? scrollPageToTop : goHome}
+          onClick={onWallpapers || onNotes || onAchievements || onTags || onWishlist ? scrollPageToTop : goHome}
           onDoubleClick={() => {
             if (getHomeDblToggle()) toggleSfwMode();
           }}
@@ -195,7 +197,11 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
               ? t("Notes")
               : onAchievements
                 ? t("Achievements")
-                : t("Dashboard")}
+                : onTags
+                  ? t("Tags")
+                  : onWishlist
+                    ? t("Wishlist")
+                    : t("Dashboard")}
         </button>
 
         {titleSlot && (
@@ -271,7 +277,7 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
             size="icon"
             onClick={() => window.dispatchEvent(new CustomEvent("micoll:search"))}
             title={tf("Global search — find any creator or reward ({key})", { key: comboLabel(searchKey) })}
-            className="ruby-keep-icon text-brand-300 hover:bg-brand-500/15 hover:text-brand-200"
+            className="text-brand-300 hover:bg-brand-500/15 hover:text-brand-200"
           >
             <GlobeSearchIcon className="h-4 w-4" />
           </Button>

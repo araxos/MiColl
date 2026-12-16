@@ -481,12 +481,29 @@ function markFieldLabel(field: string | undefined, t: (s: string) => string): st
           ? t("Status")
           : field === "notes"
             ? t("Note")
-            : t("Cover");
+            : field === "card_note"
+              ? t("Card note")
+              : field === "tags"
+                ? t("Tags")
+                : t("Cover");
 }
 
 /** A mark's value as shown ("" = —, flags yes / no, a cover by its file name). */
 function markValueText(field: string | undefined, v: string, t: (s: string) => string): string {
   if (field === "extra" || field === "partial") return v === "1" ? t("Yes") : t("No");
+  if (field === "tags") {
+    // stored as a JSON array, "" = none
+    let tags: unknown = [];
+    try {
+      tags = v ? JSON.parse(v) : [];
+    } catch {
+      tags = [];
+    }
+    const list = Array.isArray(tags) ? tags.filter((x): x is string => typeof x === "string") : [];
+    if (list.length === 0) return "—";
+    const text = list.join(", ");
+    return text.length > 60 ? `${text.slice(0, 60)}…` : text;
+  }
   if (field === "status") return v === "missing" ? t("Missing") : v === "owned" ? t("Owned") : v || "—";
   if (field === "cover") {
     // a reward cover is "<picked>|<path>": not picked = the automatic one

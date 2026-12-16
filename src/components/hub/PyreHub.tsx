@@ -2,15 +2,7 @@ import { motion } from "framer-motion";
 import { Loader2, Play, Plus, SlidersHorizontal, Wallpaper } from "lucide-react";
 import type { WallSet } from "@/api/library";
 import { Button } from "@/components/ui/Button";
-import {
-  Bouquet,
-  Candles,
-  CARD_COFFIN,
-  Coffin,
-  PyreCoffinDefs,
-  STAGE_COFFIN,
-  type CandleSpec,
-} from "@/components/hub/PyreCoffin";
+import { BurningPhoto, Fire, Sparks, type Spot } from "@/components/hub/PyreFire";
 import {
   FIT_LABEL,
   HubTargetSwitch,
@@ -23,28 +15,41 @@ import {
   type HubOverviewProps,
 } from "@/components/hub/shared";
 import { useT, useTp } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 
-/** The candles beside the sarcophagi: on the stage (left, the right is mirrored), on a card. */
-const STAGE_CANDLES: CandleSpec[] = [
-  [14, 92, 44, 8],
-  [40, 86, 30, 8],
-  [64, 80, 40, 8],
-  [12, 118, 34, 9],
-  [26, 130, 16, 9],
-  [38, 122, 24, 9],
-  [58, 112, 30, 9],
-  [74, 124, 18, 9],
-  [100, 128, 14, 9],
+/** The photos' places on the stage, by how many there are (the first picture first). */
+const STAGE: Spot[][] = [
+  [{ x: 27, y: 8, w: 46, h: 81, tilt: -2 }],
+  [
+    { x: 12, y: 10, w: 40, h: 70, tilt: -4 },
+    { x: 50, y: 22, w: 38, h: 66, tilt: 4 },
+  ],
+  [
+    { x: 31, y: 7, w: 36, h: 63, tilt: 2 },
+    { x: 66, y: 20, w: 32, h: 56, tilt: 6 },
+    { x: 1, y: 24, w: 32, h: 56, tilt: -6 },
+  ],
+  [
+    { x: 22, y: 7, w: 30, h: 53, tilt: 3 },
+    { x: 70, y: 9, w: 28, h: 49, tilt: 7 },
+    { x: 47, y: 31, w: 28, h: 49, tilt: -4 },
+    { x: 1, y: 30, w: 28, h: 49, tilt: -7 },
+  ],
 ];
-const CARD_CANDLES: CandleSpec[] = [
-  [14, 70, 40, 9],
-  [36, 74, 22, 8],
+/** On a card: one photo, or two with the first in front. */
+const CARD: Spot[][] = [
+  [{ x: 18, y: 7, w: 64, h: 82, tilt: -2 }],
+  [
+    { x: 5, y: 7, w: 61, h: 81, tilt: -3 },
+    { x: 46, y: 13, w: 48, h: 65, tilt: 6 },
+  ],
 ];
 
 /**
- * The overview on Pyre: one slideshow on top, its pictures on sarcophagi on the steps
- * among candles and roses; the others one sarcophagus each. Drawn in PyreCoffin, looks in
- * index.css (.ruby-hub-*).
+ * The overview on Pyre: one slideshow on top, its pictures as loose photos with burning
+ * edges over a wall of fire; the others two photos each over a small one. Drawn in
+ * PyreFire, looks in index.css (.ruby-hub-*, .ruby-pyre). The design before this one is in
+ * design-archive/.
  */
 export function PyreOverview({ sets, busyId, onOpen, onRun, onNew, extra }: HubOverviewProps) {
   const t = useT();
@@ -52,7 +57,6 @@ export function PyreOverview({ sets, busyId, onOpen, onRun, onNew, extra }: HubO
   const stage = stageOf(sets);
   return (
     <>
-      <PyreCoffinDefs />
       <div className="ruby-bar mb-4 flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
         <h1 className="ruby-page-title text-3xl leading-none text-white">
           {t("Slideshows")}
@@ -98,21 +102,17 @@ export function PyreOverview({ sets, busyId, onOpen, onRun, onNew, extra }: HubO
           <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-4">
             {sets
               .filter((s) => s.id !== stage?.id)
-              .map((s, i) => (
+              .map((s) => (
                 <SetPlate
                   key={s.id}
                   set={s}
-                  index={i + 1}
                   busy={busyId === s.id}
                   onOpen={() => onOpen(s.id)}
                   onStart={() => onRun(s.id, "start")}
                 />
               ))}
             <button onClick={onNew} className="ruby-hub-plate ruby-hub-new group">
-              <svg aria-hidden width={CARD_COFFIN.w} height={CARD_COFFIN.h} className="overflow-visible">
-                <path d={CARD_COFFIN.face} fill="rgba(60,10,24,0.25)" stroke="#ffb0cb" strokeWidth={1.4} strokeDasharray="5 5" />
-                <path d="M56 80v36M38 98h36" stroke="#ffc9da" strokeWidth={3} />
-              </svg>
+              <Plus className="h-9 w-9 transition-transform group-hover:scale-110" />
               <span className="text-sm font-semibold">{t("New slideshow")}</span>
             </button>
           </div>
@@ -122,7 +122,7 @@ export function PyreOverview({ sets, busyId, onOpen, onRun, onNew, extra }: HubO
   );
 }
 
-/** The big slideshow: what it is and its buttons, its pictures on the sarcophagi. */
+/** The big slideshow: what it is and its buttons, its pictures over the fire. */
 function Stage({
   set: s,
   busy,
@@ -145,11 +145,7 @@ function Stage({
     t(FIT_LABEL[s.fit]),
     ...(s.shuffle ? [t("Shuffle")] : []),
   ];
-  const more = s.count - s.preview.length;
-  const count = s.preview.length + (more > 0 ? 1 : 0);
-  // they lean away from the middle, the side faces are on the outer sides
-  const lean = (i: number) => (i - (count - 1) / 2) * 2.4;
-  const flip = (i: number) => i > (count - 1) / 2;
+  const photos = s.preview.slice(0, STAGE.length);
   return (
     <motion.div
       {...menu}
@@ -174,41 +170,31 @@ function Stage({
         </div>
         <StageButtons set={s} busy={busy} onRun={onRun} onOpen={onOpen} />
       </div>
-      <button onClick={onOpen} title={t("Open")} aria-label={t("Open")} className="ruby-crypt">
-        <span aria-hidden className="ruby-crypt-steps" />
-        <span className="ruby-crypt-row">
-          {s.preview.map((path, i) => (
-            <Coffin key={path} shape={STAGE_COFFIN} path={path} size={512} mark={i} lean={lean(i)} flip={flip(i)} />
-          ))}
-          {more > 0 && (
-            <Coffin
-              shape={STAGE_COFFIN}
-              size={512}
-              mark={0}
-              lean={lean(count - 1)}
-              flip={flip(count - 1)}
-              text={`+${more}`}
-            />
-          )}
-          <Bouquet width={Math.max(1, count) * 122 + 30} seed={3} className="ruby-crypt-roses" />
-          <Candles list={STAGE_CANDLES} width={110} height={130} className="ruby-crypt-candles" />
-          <Candles list={STAGE_CANDLES} width={110} height={130} className="ruby-crypt-candles ruby-crypt-candles--r" />
+      <button onClick={onOpen} title={t("Open")} aria-label={t("Open")} className="ruby-pyre">
+        <Fire />
+        <Sparks />
+        <span className="ruby-pyre-row">
+          {/* the first one on top of the others */}
+          {photos
+            .map((path, i) => (
+              <BurningPhoto key={path} path={path} spot={STAGE[photos.length - 1][i]} edge={i} />
+            ))
+            .reverse()}
         </span>
+        <Fire className="ruby-fire--front" />
       </button>
     </motion.div>
   );
 }
 
-/** The other slideshows: a sarcophagus, the name, Start. An empty one is closed and unlit. */
+/** The other slideshows: two burning photos, the name, Start. An empty one is burnt out. */
 function SetPlate({
   set: s,
-  index,
   busy,
   onOpen,
   onStart,
 }: {
   set: WallSet;
-  index: number;
   busy: boolean;
   onOpen: () => void;
   onStart: () => void;
@@ -218,21 +204,28 @@ function SetPlate({
   const tp = useTp();
   const times = useHubTimes();
   const menu = useHubMenu(s);
-  const path = s.preview[0];
+  const photos = s.preview.slice(0, CARD.length);
   return (
     <div className="ruby-hub-plate group flex min-w-0 flex-col overflow-hidden" {...menu}>
       <RunsOn set={s} className="absolute right-2.5 top-2.5 z-10" />
-      <button onClick={onOpen} title={t("Open")} aria-label={t("Open")} className="ruby-crypt-one">
-        <Coffin shape={CARD_COFFIN} path={path} size={512} mark={index} dim={!path} />
-        {path && <Bouquet width={150} seed={7 + index} scale={0.8} className="ruby-crypt-one-roses" />}
-        <Candles list={CARD_CANDLES} width={50} height={74} out={!path} className="ruby-crypt-one-candles" />
-        <Candles
-          list={CARD_CANDLES}
-          width={50}
-          height={74}
-          out={!path}
-          className="ruby-crypt-one-candles ruby-crypt-one-candles--r"
-        />
+      <button
+        onClick={onOpen}
+        title={t("Open")}
+        aria-label={t("Open")}
+        className={cn("ruby-pyre-small", photos.length === 0 && "ruby-pyre-small--cold")}
+      >
+        {photos.length === 0 ? (
+          <BurningPhoto spot={CARD[0][0]} edge={0} small />
+        ) : (
+          <>
+            {photos
+              .map((path, i) => (
+                <BurningPhoto key={path} path={path} spot={CARD[photos.length - 1][i]} edge={i} small />
+              ))
+              .reverse()}
+            <Fire small />
+          </>
+        )}
       </button>
       <div className="flex flex-col gap-1.5 p-3.5 pt-2">
         <button onClick={onOpen} className="truncate text-left text-base font-semibold text-white">

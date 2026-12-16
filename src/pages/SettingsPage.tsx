@@ -111,6 +111,7 @@ import { getViewerStartsInGrid, setViewerStartsInGrid } from "@/lib/viewerStart"
 import { getCardPlus, setCardPlus } from "@/lib/cardPlus";
 import { getCardMeta, setCardMeta } from "@/lib/cardMeta";
 import { getTierSort, setTierSort } from "@/lib/tierSort";
+import { getRewardTagChips, setRewardTagChips } from "@/lib/rewardTagChips";
 import { getShowHidden, setShowHidden } from "@/lib/showHidden";
 import { getWindowButtons, setWindowButtons } from "@/lib/windowButtons";
 import { getStripCreator, setStripCreator } from "@/lib/stripCreator";
@@ -609,6 +610,11 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
   const toggleTierSort = (on: boolean) => {
     setTierSortOn(on);
     setTierSort(on);
+  };
+  const [tagChips, setTagChipsOn] = useState(getRewardTagChips);
+  const toggleTagChips = (on: boolean) => {
+    setTagChipsOn(on);
+    setRewardTagChips(on);
   };
   const [cardMeta, setCardMetaOn] = useState(getCardMeta);
   const toggleCardMeta = (on: boolean) => {
@@ -2172,6 +2178,15 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
             </p>
           </div>
           <Toggle checked={tierSort} onChange={toggleTierSort} />
+        </div>
+        <div className={cn("mt-3 flex items-center justify-between gap-3", cardInner)}>
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-zinc-100">{t("Show tags on reward cards")}</h2>
+            <p className="settings-desc mt-0.5 text-sm text-zinc-400">
+              {t("A reward’s tags show as small chips above its title. Turned off, they still work for finding rewards.")}
+            </p>
+          </div>
+          <Toggle checked={tagChips} onChange={toggleTagChips} />
         </div>
         <div className={cn("mt-3 flex items-center justify-between gap-3", cardInner)}>
           <div className="min-w-0">

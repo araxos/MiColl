@@ -13975,6 +13975,39 @@ fn set_rewards_card_note(db: State<Db>, reward_ids: Vec<i64>, note: Option<Strin
     Ok(n)
 }
 
+/// Give rewards exactly these tags (empty clears them). How many changed.
+#[tauri::command]
+fn set_rewards_tags(db: State<Db>, reward_ids: Vec<i64>, tags: Vec<String>) -> Result<u32, String> {
+    let conn = db.conn();
+    let n = logged_marks(&conn, "reward", "tags", &reward_ids, || db::set_rewards_tags(&conn, &reward_ids, &tags))?;
+    db::checkpoint(&conn);
+    Ok(n)
+}
+
+/// Add and remove tags on several rewards, their other tags stay. How many changed.
+#[tauri::command]
+fn change_rewards_tags(db: State<Db>, reward_ids: Vec<i64>, add: Vec<String>, remove: Vec<String>) -> Result<u32, String> {
+    let conn = db.conn();
+    let n = logged_marks(&conn, "reward", "tags", &reward_ids, || {
+        db::change_rewards_tags(&conn, &reward_ids, &add, &remove)
+    })?;
+    db::checkpoint(&conn);
+    Ok(n)
+}
+
+#[derive(serde::Serialize)]
+struct TagCount {
+    tag: String,
+    count: u32,
+}
+
+/// Every reward tag in the library with its count, the most used first.
+#[tauri::command]
+fn reward_tags(db: State<Db>) -> Result<Vec<TagCount>, String> {
+    let conn = db.conn();
+    Ok(db::reward_tag_counts(&conn).map_err(map_err)?.into_iter().map(|(tag, count)| TagCount { tag, count }).collect())
+}
+
 /// A month card's notes (Details), blank clears them.
 #[tauri::command]
 fn set_period_notes(db: State<Db>, period_id: i64, notes: Option<String>) -> Result<(), String> {
@@ -15132,6 +15165,9 @@ pub fn run() {
             set_reward_notes,
             set_period_notes,
             set_rewards_card_note,
+            set_rewards_tags,
+            change_rewards_tags,
+            reward_tags,
             set_artist_tiers,
             remove_artist_tier,
             inbox_scan,

@@ -57,7 +57,7 @@ export function BrandMark({ className, solid }: { className?: string; solid?: st
         alt=""
         draggable={false}
         // pyre: a soft neon that beats like a heart (index.css .ruby-logo)
-        className={cn("object-contain", accent === "corruptruby" && "ruby-logo fx-logo", className)}
+        className={cn("object-contain", accent === "corruptruby" && "ruby-logo fx-logo", own === pyreFlameUrl && "ruby-logo--alt", className)}
       />
     );
   }

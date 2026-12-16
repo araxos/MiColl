@@ -1,16 +1,19 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ChevronLeft, Gift, Plus, ImagePlus, Check, Trash2, X } from "lucide-react";
+import { Gift, Plus, ImagePlus, Check, Trash2, X } from "lucide-react";
 import { Layout } from "@/components/Layout";
 import { Cover } from "@/components/Cover";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useData } from "@/store";
-import { useUpNavigate } from "@/lib/nav";
 import { useDialogTheme } from "@/lib/dialogTheme";
+import { isPremium, useAccent } from "@/lib/theme";
+import { useCardSize } from "@/lib/useCardSize";
+import { useHubBox } from "@/components/hub/shared";
+import { IRI_BAR } from "@/components/hub/IriHub";
 import { cn } from "@/lib/utils";
-import { useT, useTf } from "@/lib/i18n";
+import { useT, useTp } from "@/lib/i18n";
 import {
   addWish,
   setWished,
@@ -27,7 +30,13 @@ import { isMiscPlatform } from "@/lib/platformRegistry";
  * There's no wishlist table, a wish is a "missing" reward with the wished flag.
  * When the files arrive it becomes "owned" and leaves this page by itself.
  * Template "missing" rewards don't have the flag, so they don't show here.
+ * Every creator has a box just wide enough for their wishes, so several fit side by side.
+ * Ctrl+wheel sizes the cards.
  */
+
+/** Between two cards / a box's padding and border on both sides, in px. */
+const GAP = 12;
+const BOX_EDGE = 26;
 
 interface Wish {
   rewardId: string;
@@ -65,11 +74,38 @@ function collectWishes(artists: Artist[]): Wish[] {
 
 export function WishlistPage({ onLock }: { onLock?: () => void }) {
   const t = useT();
-  const tf = useTf();
+  const tp = useTp();
   const { artists, refresh, backed } = useData();
   const navigate = useNavigate();
-  const upNavigate = useUpNavigate();
-  const dlg = useDialogTheme();
+  const accent = useAccent();
+  const irid = accent === "iridescent";
+  const box = useHubBox();
+  // the Wallpaper Hub's bar and main button (cyberpunk has no bar there, so its plate)
+  const bar = cn(
+    "flex flex-wrap items-center justify-between gap-3 px-4 py-2.5",
+    irid
+      ? IRI_BAR
+      : accent === "sakura"
+        ? "sak-dash-bar relative mb-4"
+        : accent === "corruptruby"
+          ? "ruby-bar mb-4"
+          : accent === "cyberpunk"
+            ? cn(box, "mb-4")
+            : "casual-bar relative mb-4 pb-2.5 pt-3",
+  );
+  const lead = irid ? "iri-lead iri-lead--fine rounded-lg" : isPremium(accent) ? undefined : "casual-lead";
+  const cards = useCardSize("micoll.wishSize", 170, 110, 320);
+  // the room for the boxes: how many cards fit into one row of a box
+  const listRef = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(0);
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setRoom(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const maxCols = Math.max(1, Math.floor((room - BOX_EDGE + GAP) / (cards.size + GAP)));
 
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Wish | null>(null);
@@ -108,43 +144,29 @@ export function WishlistPage({ onLock }: { onLock?: () => void }) {
       filters: [{ name: "Image", extensions: ["jpg", "jpeg", "png", "webp", "gif", "bmp"] }],
     });
 
-  const summary =
-    wishes.length === 0
-      ? t("Nothing on the list")
-      : tf("{wishes} wishes from {creators} creators", {
-          wishes: wishes.length,
-          creators: groups.length,
-        });
+  const addButton = (
+    <Button variant="primary" className={lead} onClick={() => setAdding(true)} disabled={!backed || busy}>
+      <Plus className="h-4 w-4" />
+      {t("Add a wish")}
+    </Button>
+  );
 
   return (
-    <Layout
-      onLock={onLock}
-      titleSlot={<span className="font-medium text-zinc-100">{t("Wishlist")}</span>}
-      toolbar={
-        <div className="mx-auto flex w-full max-w-5xl items-center gap-3 px-6 pb-4 pt-6">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => upNavigate("/", () => true)}
-            className="gap-1.5"
-          >
-            <ChevronLeft className="h-4 w-4" />
-            {t("Back")}
-          </Button>
-          <div className="text-sm text-white">{summary}</div>
-          <Button
-            size="sm"
-            className="ml-auto"
-            onClick={() => setAdding(true)}
-            disabled={!backed || busy}
-          >
-            <Plus className="mr-1.5 h-4 w-4" />
-            {t("Add a wish")}
-          </Button>
-        </div>
-      }
-    >
-      <div className="mx-auto w-full max-w-5xl px-6 pb-16">
+    <Layout onLock={onLock}>
+      <div
+        ref={cards.ref}
+        className={cn("min-h-full w-full px-6 pb-8 2xl:px-10", isPremium(accent) ? "pt-3" : "pt-6")}
+      >
+        {wishes.length > 0 && (
+          <div className={bar}>
+            <div className="flex min-w-0 items-center gap-2.5 text-lg font-semibold text-zinc-50">
+              <Gift className="h-5 w-5 shrink-0" />
+              {tp("{what} from {n} creators", groups.length, { what: tp("{n} wishes", wishes.length) })}
+            </div>
+            {addButton}
+          </div>
+        )}
+
         {error && (
           <div className="mb-4 flex items-start gap-2 rounded-lg border border-red-500/40 bg-red-950/40 px-3 py-2 text-sm text-red-200">
             <span className="min-w-0 flex-1">{error}</span>
@@ -154,86 +176,99 @@ export function WishlistPage({ onLock }: { onLock?: () => void }) {
           </div>
         )}
 
-        {wishes.length === 0 ? (
-          <div
-            className={cn(
-              "mt-10 flex flex-col items-center gap-3 px-6 py-14 text-center text-white",
-              dlg.box,
-            )}
-          >
-            <Gift className="h-8 w-8 text-white" />
+        {wishes.length === 0 && (
+          <div className={cn("flex flex-col items-center gap-3 px-6 py-20 text-center text-white", box)}>
+            <Gift className="h-8 w-8" />
             <p className="max-w-md text-sm">
               {t(
                 "Nothing here yet. Add what you are still after — it also shows up as a placeholder card on that creator, and when you finally get the files MiColl matches them and the wish turns into a real reward by itself.",
               )}
             </p>
-            <Button size="sm" className="mt-1" onClick={() => setAdding(true)} disabled={!backed}>
-              <Plus className="mr-1.5 h-4 w-4" />
-              {t("Add a wish")}
-            </Button>
+            <div className="mt-1">{addButton}</div>
           </div>
-        ) : (
-          groups.map((g) => (
-            <section key={g.artist.id} className="mb-9">
-              <button
-                onClick={() => navigate(`/artist/${g.artist.id}`)}
-                className="mb-3 text-left text-sm font-semibold text-zinc-200 transition-colors hover:text-brand-300"
-              >
-                {g.artist.name}
-                <span className="ml-2 font-normal text-zinc-500">{g.items.length}</span>
-              </button>
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-                {g.items.map((w) => (
-                  <div
-                    key={w.rewardId}
-                    className={cn("group relative overflow-hidden", dlg.box)}
-                  >
-                    <div className="aspect-[3/4] w-full">
-                      <Cover path={w.cover} seed={w.title} label={w.title} rounded="rounded-none" />
-                    </div>
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-3 pb-2 pt-7">
-                      <div className="truncate text-[13px] font-semibold text-white">{w.title}</div>
-                      <div className="truncate text-[10px] text-zinc-300">{w.where}</div>
-                    </div>
-                    {/* only on hover so they don't cover the picture */}
-                    <div className="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-                      <TileBtn
-                        title={t("Choose a cover…")}
-                        disabled={busy}
-                        onClick={() =>
-                          void run(async () => {
-                            const picked = await pickImage();
-                            if (typeof picked !== "string") return;
-                            // copied into MiColl's data folder, a picture in the reward
-                            // folder would count as owned
-                            const stored = await importWishCover(picked);
-                            await setRewardCover(w.rewardId, stored);
-                          })
-                        }
-                      >
-                        <ImagePlus className="h-3.5 w-3.5" />
-                      </TileBtn>
-                      <TileBtn
-                        title={t("I have this now — mark as owned")}
-                        disabled={busy}
-                        onClick={() => void run(() => setRewardStatus(w.rewardId, "owned"))}
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                      </TileBtn>
-                      <TileBtn
-                        title={t("Remove from the wishlist")}
-                        disabled={busy}
-                        onClick={() => setRemoving(w)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </TileBtn>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ))
         )}
+
+        <div ref={listRef} className="flex flex-wrap items-start gap-4">
+          {(room > 0 ? groups : []).map((g) => {
+            const cols = Math.min(g.items.length, maxCols);
+            return (
+              <section
+                key={g.artist.id}
+                className={cn("max-w-full p-3", box)}
+                style={{ width: cols * cards.size + (cols - 1) * GAP + BOX_EDGE }}
+              >
+                <button
+                  onClick={() => navigate(`/artist/${g.artist.id}`)}
+                  title={g.artist.name}
+                  className={cn(
+                    "mb-2.5 flex w-full min-w-0 items-baseline gap-2 text-left text-sm font-semibold text-zinc-100 transition-colors hover:text-brand-300",
+                    // out of the plate's cut corner
+                    accent === "cyberpunk" && "pl-1.5",
+                  )}
+                >
+                  <span className="truncate">{g.artist.name}</span>
+                  <span className="shrink-0 text-xs font-normal text-zinc-500">{g.items.length}</span>
+                </button>
+                <div
+                  className="grid"
+                  style={{ gap: GAP, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+                >
+                  {g.items.map((w) => (
+                    <div
+                      key={w.rewardId}
+                      title={w.title}
+                      className={cn(
+                        "group relative overflow-hidden border border-white/15",
+                        accent === "cyberpunk" || irid || accent === "corruptruby" ? "rounded-none" : "rounded-xl",
+                      )}
+                    >
+                      <div className="aspect-[3/4] w-full">
+                        <Cover path={w.cover} seed={w.title} label={w.title} rounded="rounded-none" />
+                      </div>
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-3 pb-2 pt-7">
+                        <div className="truncate text-[13px] font-semibold text-white">{w.title}</div>
+                        <div className="truncate text-[10px] text-zinc-300">{w.where}</div>
+                      </div>
+                      {/* only on hover so they don't cover the picture */}
+                      <div className="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                        <TileBtn
+                          title={t("Choose a cover…")}
+                          disabled={busy}
+                          onClick={() =>
+                            void run(async () => {
+                              const picked = await pickImage();
+                              if (typeof picked !== "string") return;
+                              // copied into MiColl's data folder, a picture in the reward
+                              // folder would count as owned
+                              const stored = await importWishCover(picked);
+                              await setRewardCover(w.rewardId, stored);
+                            })
+                          }
+                        >
+                          <ImagePlus className="h-3.5 w-3.5" />
+                        </TileBtn>
+                        <TileBtn
+                          title={t("I have this now — mark as owned")}
+                          disabled={busy}
+                          onClick={() => void run(() => setRewardStatus(w.rewardId, "owned"))}
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </TileBtn>
+                        <TileBtn
+                          title={t("Remove from the wishlist")}
+                          disabled={busy}
+                          onClick={() => setRemoving(w)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </TileBtn>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+        </div>
       </div>
 
       {adding && (

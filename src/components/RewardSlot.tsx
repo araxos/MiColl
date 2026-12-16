@@ -20,6 +20,8 @@ export function RewardSlot({
   isNew,
   aspect = "aspect-square",
   layoutKey,
+  showTags = true,
+  onTag,
 }: {
   reward: Reward;
   index: number;
@@ -38,6 +40,10 @@ export function RewardSlot({
    * measures the tile only then, not on every render (select, cover loaded, NEW gone).
    */
   layoutKey: string;
+  /** Show the reward's tags as chips (Settings), passed down by the grid like aspect. */
+  showTags?: boolean;
+  /** A click on a tag chip (opens the Tags page with it). */
+  onTag?: (tag: string) => void;
 }) {
   const owned = reward.status === "owned";
   const skipped = reward.status === "skipped";
@@ -87,6 +93,9 @@ export function RewardSlot({
   const access =
     reward.access && ACCESS_KINDS.includes(reward.access as Access) ? (reward.access as Access) : null;
   const hasPreview = !owned && !skipped && !!reward.cover;
+  // the tags above the title: two, the rest as "+n" (all of them on hover)
+  const tags = owned && showTags ? (reward.tags ?? []) : [];
+  const TAGS_SHOWN = 2;
 
   return (
     <motion.div layout layoutDependency={layoutKey} className="group relative" onContextMenu={onContextMenu}>
@@ -214,7 +223,7 @@ export function RewardSlot({
                 {cat}
               </span>
             )}
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-2 pt-6">
+            <div className="@container pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-2 pt-6">
               {borrowed &&
                 (brokenLink ? (
                   <span
@@ -233,6 +242,46 @@ export function RewardSlot({
                     <span className="truncate">{tf("from {name}", { name: reward.collabFrom!.artistName })}</span>
                   </span>
                 ))}
+              {tags.length > 0 && (
+                // narrow tiles (under 8.5rem, a container query on the shade) keep one tag
+                // and count the rest, two half-width tags would both end in "…"
+                <span className="mb-1 flex min-w-0 items-center gap-1" title={tags.join(", ")}>
+                  {tags.slice(0, TAGS_SHOWN).map((tag, i) => (
+                    <span
+                      key={tag}
+                      // its own click: the Tags page with this tag, not the reward
+                      onClick={
+                        onTag
+                          ? (e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onTag(tag);
+                            }
+                          : undefined
+                      }
+                      className={cn(
+                        // the shade lets clicks through to the card, a chip takes its own
+                        onTag && "pointer-events-auto cursor-pointer hover:brightness-125",
+                        "reward-tag min-w-0 truncate px-1.5 py-0.5 text-[10px] font-medium leading-tight",
+                        tags.length === 1 ? "max-w-full" : "max-w-[48%] @max-[8.5rem]:max-w-[72%]",
+                        i > 0 && "@max-[8.5rem]:hidden",
+                      )}
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                  {tags.length > TAGS_SHOWN && (
+                    <span className="reward-tag reward-tag-more shrink-0 px-1 py-0.5 text-[10px] font-semibold leading-tight @max-[8.5rem]:hidden">
+                      +{tags.length - TAGS_SHOWN}
+                    </span>
+                  )}
+                  {tags.length > 1 && (
+                    <span className="reward-tag reward-tag-more hidden shrink-0 px-1 py-0.5 text-[10px] font-semibold leading-tight @max-[8.5rem]:inline-block">
+                      +{tags.length - 1}
+                    </span>
+                  )}
+                </span>
+              )}
               <span className="line-clamp-2 text-[11px] font-medium leading-tight text-white">
                 {reward.title}
               </span>
@@ -320,7 +369,13 @@ export function RewardSlot({
       {(reward.tier || access || reward.cardNote) && (
       // the tags hang over the right edge where the title shade starts: the tier, under
       // it the card note (the tier moves up to make room)
-      <div className="pointer-events-none absolute -right-1.5 bottom-11 z-10 flex max-w-[75%] flex-col items-end gap-1">
+      // with tags the row above the title is taken, so the tier sits a chip higher
+      <div
+        className={cn(
+          "pointer-events-none absolute -right-1.5 z-10 flex max-w-[75%] flex-col items-end gap-1",
+          tags.length > 0 ? "bottom-[3.85rem]" : "bottom-11",
+        )}
+      >
       {(reward.tier || access) && (
         // outside the button, so it can hang over the right edge (the button clips);
         // it sits where the title shade starts. Look per theme: .reward-tier in index.css.

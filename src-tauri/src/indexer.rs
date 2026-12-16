@@ -2478,6 +2478,11 @@ pub(crate) mod tests {
             )
             .unwrap();
         assert_eq!((links, linked), (1, reward), "the collab link survives rescans");
+        // the user's tags too
+        db::set_rewards_tags(&conn, &[reward], &["Bunny".to_string()]).unwrap();
+        scan_root(&conn, &root).unwrap();
+        let tags: Option<String> = conn.query_row("SELECT tags FROM rewards", [], |r| r.get(0)).unwrap();
+        assert_eq!(tags.as_deref(), Some(r#"["Bunny"]"#), "tags survive rescans");
         let _ = std::fs::remove_dir_all(&base);
     }
 

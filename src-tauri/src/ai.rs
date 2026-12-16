@@ -314,7 +314,46 @@ fn sessions() -> &'static Mutex<HashMap<&'static str, Session>> {
     S.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn load_session(path: &Path) -> Result<Session, String> {
+/// Upscale (ESRGAN) and cut-out (IS-Net) run on the graphics card through DirectML (it
+/// ships with Windows, like Stable Diffusion's in diffusion.rs). Without a usable card
+/// ONNX Runtime falls back to the CPU by itself; a session the card can't build at all is
+/// made for the CPU. LaMa (eraser, watermarks, expand) stays on the CPU: DirectML fails
+/// on its Fourier layers ("The parameter is incorrect" in a MatMul, measured).
+/// MICOLL_AI_CPU=1 keeps everything on the CPU.
+fn load_session(path: &Path, gpu: bool) -> Result<Session, String> {
+    if gpu && gpu_wanted() {
+        match gpu_session(path) {
+            Ok(s) => return Ok(s),
+            Err(e) => crate::elog!("micoll: AI on the graphics card failed, using the CPU: {e}"),
+        }
+    }
+    cpu_session(path)
+}
+
+fn gpu_wanted() -> bool {
+    std::env::var_os("MICOLL_AI_CPU").is_none()
+}
+
+fn gpu_session(path: &Path) -> Result<Session, String> {
+    Session::builder()
+        .map_err(|e| format!("onnx init: {e}"))?
+        .with_execution_providers([ort::ep::DirectML::default().build()])
+        .map_err(|e| format!("onnx gpu: {e}"))?
+        // DirectML wants these two off
+        .with_memory_pattern(false)
+        .map_err(|e| format!("onnx opt: {e}"))?
+        .with_parallel_execution(false)
+        .map_err(|e| format!("onnx opt: {e}"))?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(|e| format!("onnx opt: {e}"))?
+        // (the parts the card can't do run here)
+        .with_intra_threads(num_threads())
+        .map_err(|e| format!("onnx threads: {e}"))?
+        .commit_from_file(path)
+        .map_err(|e| format!("load model: {e}"))
+}
+
+fn cpu_session(path: &Path) -> Result<Session, String> {
     Session::builder()
         .map_err(|e| format!("onnx init: {e}"))?
         .with_optimization_level(GraphOptimizationLevel::Level3)
@@ -346,7 +385,7 @@ fn with_session<R>(
     }
     let mut guard = sessions().lock().map_err(|e| e.to_string())?;
     if !guard.contains_key(model.id()) {
-        let s = load_session(&model_path(app_data, model))?;
+        let s = load_session(&model_path(app_data, model), !matches!(model, Model::Lama))?;
         guard.insert(model.id(), s);
     }
     f(guard.get_mut(model.id()).expect("session just inserted"))
@@ -1417,6 +1456,57 @@ mod tests {
                     src.get_pixel(x / 4, y / 4),
                     "mismatch at {x},{y}"
                 );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod gpu_bench {
+    /// CPU against the graphics card: AI_BENCH_DATA = folder with models/, AI_BENCH_PIC =
+    /// a picture, AI_BENCH_OUT = where the results go (run once with MICOLL_AI_CPU=1).
+    #[test]
+    #[ignore]
+    fn ai_tools_timed() {
+        let (Ok(data), Ok(pic), Ok(out)) = (std::env::var("AI_BENCH_DATA"), std::env::var("AI_BENCH_PIC"), std::env::var("AI_BENCH_OUT")) else { return };
+        let data = std::path::PathBuf::from(data);
+        let out = std::path::PathBuf::from(out);
+        std::fs::create_dir_all(&out).unwrap();
+        let tag = if super::gpu_wanted() { "gpu" } else { "cpu" };
+        let img = image::open(&pic).unwrap().to_rgba8();
+        let big = image::imageops::resize(&img, 1600, 1600 * img.height() / img.width(), image::imageops::FilterType::Triangle);
+        let t = std::time::Instant::now();
+        super::warm(&data, super::Model::Lama).unwrap();
+        eprintln!("[{tag}] lama load {:?}", t.elapsed());
+        // a band over the lower left (where a watermark sits)
+        let (w, h) = big.dimensions();
+        let mask = image::GrayImage::from_fn(w, h, |x, y| image::Luma([if x > w / 20 && x < w * 3 / 10 && y > h * 85 / 100 && y < h * 95 / 100 { 255 } else { 0 }]));
+        for run in 0..3 {
+            let mut a = big.clone();
+            let t = std::time::Instant::now();
+            super::inpaint_lama(&data, &mut a, &mask).unwrap();
+            eprintln!("[{tag}] lama inpaint {run} {:?}", t.elapsed());
+            if run == 0 {
+                a.save(out.join(format!("lama_{tag}.png"))).unwrap();
+            }
+        }
+        let small = image::imageops::resize(&img, 600, 600 * img.height() / img.width(), image::imageops::FilterType::Triangle);
+        for run in 0..2 {
+            let t = std::time::Instant::now();
+            let up = super::upscale(&data, &small, small.width() * 4, small.height() * 4).unwrap();
+            eprintln!("[{tag}] esrgan x4 {}x{} {run} {:?}", small.width(), small.height(), t.elapsed());
+            if run == 0 {
+                up.save(out.join(format!("esrgan_{tag}.png"))).unwrap();
+            }
+        }
+        if super::model_ready(&data, super::Model::Isnet) {
+            for run in 0..2 {
+                let t = std::time::Instant::now();
+                let c = super::cutout(&data, &big, 2).unwrap();
+                eprintln!("[{tag}] isnet cutout {run} {:?}", t.elapsed());
+                if run == 0 {
+                    c.save(out.join(format!("isnet_{tag}.png"))).unwrap();
+                }
             }
         }
     }

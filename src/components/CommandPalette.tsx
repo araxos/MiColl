@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
-import { Search, Image as ImageIcon, CornerDownLeft } from "lucide-react";
+import { Search, Image as ImageIcon, CornerDownLeft, Tags } from "lucide-react";
 import { Thumb } from "@/components/Thumb";
 import { useThumb } from "@/hooks/useThumb";
 import { isTauri, thumbUrl } from "@/lib/tauri";
@@ -9,8 +9,9 @@ import { useData } from "@/store";
 import { useAccent } from "@/lib/theme";
 import { useDialogTheme } from "@/lib/dialogTheme";
 import { cn } from "@/lib/utils";
-import { useT, useTf } from "@/lib/i18n";
+import { useT, useTf, useTp } from "@/lib/i18n";
 import { ownRewards } from "@/types";
+import { tagsPath } from "@/lib/tagsPath";
 
 /** Max rows for a typed search, the rest is just counted. */
 const CAP = 200;
@@ -48,7 +49,9 @@ type Entry =
       path?: string;
       alts?: string[];
     }
-  | { kind: "reward"; artistId: string; monthId: string; label: string; sub: string; hay: string };
+  | { kind: "reward"; artistId: string; monthId: string; label: string; sub: string; hay: string }
+  /** A reward tag: opens the Tags page with it. */
+  | { kind: "tag"; label: string; sub: string; hay: string };
 
 /** Global Ctrl+K search over artists and rewards. */
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -56,6 +59,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const tf = useTf();
   const { artists } = useData();
   const navigate = useNavigate();
+  const tp = useTp();
   const accent = useAccent();
   const dlg = useDialogTheme();
   const premium = accent === "sakura" || accent === "cyberpunk" || accent === "iridescent";
@@ -81,6 +85,19 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   // turn the library into searchable entries (artists + rewards)
   const all = useMemo<Entry[]>(() => {
     const out: Entry[] = [];
+    // reward tags first, so "bunny" lists the tag above the rewards
+    const tagCount = new Map<string, { tag: string; n: number }>();
+    for (const a of artists)
+      for (const p of a.platforms)
+        for (const m of p.months)
+          for (const r of ownRewards(m))
+            for (const tag of r.tags ?? []) {
+              const e = tagCount.get(tag.toLowerCase());
+              if (e) e.n += 1;
+              else tagCount.set(tag.toLowerCase(), { tag, n: 1 });
+            }
+    for (const { tag, n } of tagCount.values())
+      out.push({ kind: "tag", label: tag, sub: `${t("Tag")} · ${tp("{n} rewards", n)}`, hay: tag.toLowerCase() });
     for (const a of artists) {
       const tags = a.tags ?? [];
       // tags/type in the subtitle and in the search text
@@ -108,7 +125,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
               monthId: m.id,
               label: r.title,
               sub: `${a.name} · ${p.name} ${m.label}`,
-              hay: `${r.title} ${a.name} ${p.name} ${m.label}`.toLowerCase(),
+              hay: `${r.title} ${a.name} ${p.name} ${m.label} ${(r.tags ?? []).join(" ")}`.toLowerCase(),
             });
           }
         }
@@ -153,6 +170,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const select = (e: Entry) => {
     onClose();
     if (e.kind === "artist") navigate(`/artist/${e.id}`);
+    else if (e.kind === "tag") navigate(tagsPath([e.label]));
     else navigate(`/artist/${e.artistId}/month/${e.monthId}`);
   };
 
@@ -237,6 +255,8 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
                 >
                   {e.kind === "artist" ? (
                     <CreatorAvatar path={e.path} alts={e.alts} name={e.label} />
+                  ) : e.kind === "tag" ? (
+                    <Tags className="h-4 w-4" />
                   ) : (
                     <ImageIcon className="h-4 w-4" />
                   )}

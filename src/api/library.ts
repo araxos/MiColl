@@ -47,6 +47,7 @@ interface BReward {
   accessInherited?: boolean;
   notes: string | null;
   cardNote?: string | null;
+  tags?: string[];
   imageCount: number;
   sdMarked: boolean;
   sdVolume: string | null;
@@ -273,6 +274,7 @@ function mapReward(r: BReward): Reward {
     accessInherited: !!r.accessInherited,
     notes: r.notes ?? null,
     cardNote: r.cardNote ?? null,
+    tags: r.tags ?? [],
     sdMarked: !!r.sdMarked,
     sdVolume: r.sdVolume ?? null,
     sdBackupMarked: !!r.sdBackupMarked,
@@ -2106,6 +2108,25 @@ export const CARD_NOTE_MAX = 20;
 /** A short note on rewards' cards, null or "" removes it. Returns how many changed. */
 export async function setRewardsCardNote(rewardIds: string[], note: string | null): Promise<number> {
   return invoke<number>("set_rewards_card_note", { rewardIds: rewardIds.map(Number), note });
+}
+
+/** The longest tag and the most per reward (db::TAG_MAX, db::TAGS_PER_REWARD). */
+export const TAG_MAX = 40;
+export const TAGS_PER_REWARD = 50;
+
+/** Give rewards exactly these tags ([] clears them). Returns how many changed. */
+export async function setRewardsTags(rewardIds: string[], tags: string[]): Promise<number> {
+  return invoke<number>("set_rewards_tags", { rewardIds: rewardIds.map(Number), tags });
+}
+
+/** Add and remove tags on several rewards, each keeps its other tags. How many changed. */
+export async function changeRewardsTags(rewardIds: string[], add: string[], remove: string[]): Promise<number> {
+  return invoke<number>("change_rewards_tags", { rewardIds: rewardIds.map(Number), add, remove });
+}
+
+/** Every reward tag in the library with how many rewards carry it, the most used first. */
+export async function getRewardTags(): Promise<{ tag: string; count: number }[]> {
+  return invoke<{ tag: string; count: number }[]>("reward_tags");
 }
 
 export async function setPeriodNotes(periodId: string, notes: string | null): Promise<void> {

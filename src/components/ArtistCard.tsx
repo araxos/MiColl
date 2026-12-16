@@ -33,7 +33,7 @@ import { CyberHoloCard } from "@/components/CyberHoloCard";
 import { CyberCardFrame, CyberCardScreen, CARD_CLIP } from "@/components/CyberCardFrame";
 import { SakuraCardFrame, SakuraCardScreen, SAKURA_CARD_CLIP } from "@/components/SakuraCardFrame";
 import { IriCardFrame, IriCardScreen } from "@/components/IriCardFrame";
-import { RubyCardFrame, RubyCardFx, RubyCardScreen, RUBY_CARD_CLIP } from "@/components/RubyCardFrame";
+import { RubyCardFrame, RubyCardFx, RubyCardScreen, RUBY_CARD_CLIP, RUBY_NAME } from "@/components/RubyCardFrame";
 import { BackupMark } from "@/components/BackupMark";
 import { CreatorDetails } from "@/components/CreatorDetails";
 import { PlatformCheck } from "@/components/ThemeCheck";
@@ -1392,7 +1392,7 @@ function ArtistCardBase({
                   ? "text-[#ffd0e3] [text-shadow:0_2px_12px_rgba(24,10,18,0.95)]"
                   : "text-[#ffe6f2] [text-shadow:0_2px_12px_rgba(24,10,18,0.95)]"),
               // corruptruby: uppercase Italiana on a neon glow, like a stage sign
-              rubyFrame && "ruby-frame-name",
+              rubyFrame && RUBY_NAME,
               // and on iridescent
               iriFrame &&
                 (hasTemplate

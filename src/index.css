@@ -595,6 +595,10 @@
 [data-accent="corruptruby"] :is(.app-header, .side-rail) .ruby-logo {
   animation: ruby-logo-beat 6s steps(90) infinite;
 }
+/* the flame M fills its box more than the normal logo, top left it's a bit smaller */
+[data-accent="corruptruby"] :is(.app-header, .side-rail) .ruby-logo--alt {
+  transform: scale(0.8);
+}
 @keyframes ruby-logo-beat {
   0%, 38%, 100% { filter: drop-shadow(0 0 3px rgba(255, 20, 100, 0.55)); }
   8% { filter: drop-shadow(0 0 7px rgba(255, 20, 100, 0.85)); }
@@ -631,11 +635,11 @@
     inset 0 0 0 1px rgba(255, 122, 168, 0.6);
 }
 /* the icons in silver: chrome strokes with a thin red edge on one side */
-[data-accent="corruptruby"] .app-header .ml-auto button:not(.ruby-keep-icon) svg {
+[data-accent="corruptruby"] .app-header .ml-auto button svg {
   stroke: url(#micoll-ruby-icon) #e6e9ef;
   filter: drop-shadow(0.7px 0.7px 0 #ff1464);
 }
-[data-accent="corruptruby"] .app-header .ml-auto button:not(.ruby-keep-icon):hover:not(:disabled) svg {
+[data-accent="corruptruby"] .app-header .ml-auto button:hover:not(:disabled) svg {
   filter: drop-shadow(0.7px 0.7px 0 #ff1464) drop-shadow(0 0 4px rgba(255, 214, 228, 0.8));
 }
 [data-accent="corruptruby"] header [data-lit] {
@@ -1132,12 +1136,13 @@ html[data-fx-off~="holo.corruptruby"] .ruby-tribals {
 html[data-fx-off~="holo.corruptruby"] :is(.ruby-shard-out, .ruby-shard-stab, .ruby-shard-flip) {
   transform: none !important;
 }
+/* the haze and the grain lie plainly on the cover: blended (screen) they looked the same,
+   but every card had to be put together again each frame (half the speed) */
 .ruby-haze {
   position: absolute;
   width: 88%;
   height: 50%;
   pointer-events: none;
-  mix-blend-mode: screen;
   background: radial-gradient(closest-side, rgba(255, 45, 122, 0.2), transparent);
   animation: ruby-haze 9s ease-in-out infinite;
 }
@@ -1167,7 +1172,6 @@ html[data-fx-off~="holo.corruptruby"] :is(.ruby-shard-out, .ruby-shard-stab, .ru
   position: absolute;
   inset: 0;
   opacity: 0.15;
-  mix-blend-mode: screen;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 .2 0 0 0 0 .45 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)'/%3E%3C/svg%3E");
 }
 .ruby-ember {
@@ -1203,13 +1207,54 @@ html[data-fx-off~="holo.corruptruby"] :is(.ruby-shard-out, .ruby-shard-stab, .ru
   93% { opacity: 0.6; }
   97% { opacity: 0.75; }
 }
+/* framed cards move only under the mouse (RubyCardFrame ONLY_UNDER_MOUSE sets .ruby-calm).
+   At rest everything stands about where its animation is halfway, the negative delays start
+   it there, so nothing jumps when the mouse comes */
+.group:not(:hover, :focus-visible) .ruby-frame-glow.ruby-calm {
+  animation: none;
+  opacity: 0.78;
+}
+.ruby-frame-glow.ruby-calm {
+  animation-delay: -1s;
+}
+.group:not(:hover, :focus-visible) .ruby-frame-sheen.ruby-calm {
+  animation: none;
+  visibility: hidden;
+}
+.group:not(:hover, :focus-visible) .ruby-frame-name.ruby-calm {
+  animation: none;
+}
+.group:not(:hover, :focus-visible) .ruby-calm .ruby-haze {
+  animation: none;
+  opacity: 0.72;
+  transform: translate(-2%, 1%) scale(1.04);
+}
+.ruby-calm .ruby-haze {
+  animation-delay: -2.2s;
+}
+/* a template card at rest is its finished picture (lib/rubyStill), the live frame takes
+   over under the mouse and stays until the shards are back */
+.ruby-still,
+.ruby-live {
+  transition: visibility 0s linear 0.32s;
+}
+.ruby-live {
+  visibility: hidden;
+}
+.group:is(:hover, :focus-visible) :is(.ruby-still, .ruby-live) {
+  transition-delay: 0s;
+}
+.group:is(:hover, :focus-visible) .ruby-still {
+  visibility: hidden;
+}
+.group:is(:hover, :focus-visible) .ruby-live {
+  visibility: visible;
+}
 /* the holo switch stops what isn't unmounted with it */
 html[data-fx-off~="holo.corruptruby"] :is(.ruby-frame-glow, .ruby-frame-sheen, .ruby-haze, .ruby-frame-name, .ruby-month--max) {
   animation: none !important;
 }
-/* the haze is blended (screen) over the grain in every card: moving, it makes the
-   graphics card put all visible cards together again each frame, on top of the scroll
-   (about 100 fps instead of 178 on a full screen). It holds still while scrolling */
+/* the haze holds still while scrolling, the graphics card has enough to do then */
 [data-scrolling] .ruby-haze {
   animation-play-state: paused;
 }
@@ -1667,6 +1712,22 @@ html[data-holo-freq="2"] :is(.ruby-run i, .ruby-frame-glow, .ruby-frame-sheen, .
 }
 .side-pop-row:hover {
   background-color: color-mix(in srgb, var(--color-brand-500) 14%, transparent);
+}
+/* where a dragged page lands: a line between the rows */
+.side-pop-sort[data-drop]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 6px;
+  height: 2px;
+  border-radius: 1px;
+  background-color: var(--side-edge);
+  pointer-events: none;
+}
+.side-pop-sort[data-drop="before"]::after {
+  top: -1px;
+}
+.side-pop-sort[data-drop="after"]::after {
+  bottom: -1px;
 }
 /* the line between the gear panel's groups, in the panel's own edge colour */
 .side-pop-rule {
@@ -2266,8 +2327,8 @@ html[data-classic-luxe="1"] .side-rail {
 .cas-mon--big .cas-mon-foot {
   height: 8px;
 }
-/* Wallpaper Hub on Pyre (PyreOverview): sarcophagi among candles and roses, drawn in
-   PyreCoffin.tsx */
+/* Wallpaper Hub on Pyre (PyreOverview): burning photos over a fire, drawn in
+   PyreFire.tsx */
 .ruby-hub-plate {
   position: relative;
   border: 1px solid rgba(255, 122, 168, 0.6);
@@ -2328,7 +2389,7 @@ html[data-classic-luxe="1"] .side-rail {
 }
 .ruby-hub-new {
   display: flex;
-  min-height: 320px;
+  min-height: 250px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -2340,136 +2401,146 @@ html[data-classic-luxe="1"] .side-rail {
 .ruby-hub-new:hover {
   box-shadow: 0 0 20px rgba(255, 20, 100, 0.65);
 }
-/* the stage: steps over the full width, the sarcophagi in the middle of them */
-.ruby-crypt {
+/* the stage: photos on fire, floating over a wall of flames (PyreFire.tsx). Only transform
+   and opacity move, the torn edges and the flames are fixed images. */
+.ruby-pyre {
   position: relative;
   display: flex;
   min-width: 0;
   flex: 1;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
-  container-type: inline-size;
+  background: radial-gradient(60% 85% at 55% 100%, rgba(255, 20, 100, 0.36), transparent 75%);
 }
-.ruby-crypt-steps {
+/* the photos keep their arrangement, it only gets smaller with the stage */
+.ruby-pyre-row {
+  position: relative;
+  width: calc(100% - 32px);
+  max-width: 840px;
+  aspect-ratio: 840 / 316;
+}
+.ruby-pyre-small {
+  position: relative;
+  display: block;
+  height: 150px;
+  overflow: hidden;
+  background: radial-gradient(70% 80% at 50% 100%, rgba(255, 20, 100, 0.32), transparent 80%);
+}
+.ruby-pyre-small--cold {
+  background: none;
+}
+.ruby-fire {
   position: absolute;
+  inset: auto -12px 0 -90px;
+  height: 150px;
+  pointer-events: none;
+  background-position: 0 100%;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  transform-origin: 50% 100%;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%);
+  mask-image: linear-gradient(90deg, transparent, #000 18%);
+  animation: ruby-fire 3.4s ease-in-out infinite alternate;
+}
+.ruby-fire--small {
   inset: auto 0 0;
-  height: 58px;
-  background:
-    repeating-linear-gradient(rgba(170, 120, 136, 0.55) 0 1px, transparent 1px 14.5px),
-    linear-gradient(#241016 25%, #1b0b11 25% 50%, #12070b 50% 75%, #0c0408 75%);
+  height: 70px;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
-.ruby-crypt-row {
-  position: relative;
-  display: flex;
-  gap: 24px;
-  padding: 0 98px;
-  margin-bottom: 56px;
-  transform-origin: 50% 100%;
+/* low flames in front of the photos */
+.ruby-fire--front {
+  height: 54px;
+  opacity: 0.5;
+  background-size: 100% auto;
+  /* faded at the top too, it's only the fire's lower part */
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%), linear-gradient(transparent, #000 85%);
+  mask-image: linear-gradient(90deg, transparent, #000 18%), linear-gradient(transparent, #000 85%);
+  mask-composite: intersect;
+  animation-duration: 2.3s;
+  animation-delay: -1s;
 }
-/* a narrow window: the whole group smaller */
-@container (max-width: 785px) {
-  .ruby-crypt-row {
-    scale: 0.84;
-  }
+@keyframes ruby-fire {
+  0% { transform: scaleY(0.94); }
+  35% { transform: scaleY(1.03); }
+  60% { transform: scaleY(0.98); }
+  100% { transform: scaleY(1.08); }
 }
-@container (max-width: 655px) {
-  .ruby-crypt-row {
-    scale: 0.66;
-  }
-}
-@container (max-width: 515px) {
-  .ruby-crypt-row {
-    scale: 0.5;
-  }
-}
-.ruby-crypt-roses {
+.ruby-burn {
   position: absolute;
-  bottom: -18px;
-  left: 50%;
-  translate: -50% 0;
+  will-change: transform;
+  transform: rotate(var(--tilt));
+  animation: ruby-burn-float var(--float) ease-in-out var(--late) infinite alternate;
 }
-.ruby-crypt-candles {
-  position: absolute;
-  bottom: -30px;
-  left: 0;
+@keyframes ruby-burn-float {
+  from { transform: translateY(4px) rotate(calc(var(--tilt) - 0.9deg)); }
+  to { transform: translateY(-5px) rotate(calc(var(--tilt) + 0.9deg)); }
 }
-.ruby-crypt-candles--r {
-  right: 0;
-  left: auto;
-  scale: -1 1;
-}
-.ruby-crypt-one {
-  position: relative;
-  display: flex;
-  justify-content: center;
-  padding: 26px 0 8px;
-  border-bottom: 1px solid #6d4a55;
-}
-.ruby-crypt-one-roses {
-  position: absolute;
-  bottom: -10px;
-  left: 50%;
-  translate: -50% 0;
-}
-.ruby-crypt-one-candles {
-  position: absolute;
-  bottom: 2px;
-  left: calc(50% - 112px);
-}
-.ruby-crypt-one-candles--r {
-  right: calc(50% - 112px);
-  left: auto;
-  scale: -1 1;
-}
-.ruby-coffin {
-  position: relative;
-  flex: none;
-  transform-origin: 50% 100%;
-  filter: drop-shadow(0 10px 12px rgba(0, 0, 0, 0.75)) drop-shadow(0 0 6px rgba(255, 60, 100, 0.45));
+.ruby-burn-edge {
+  display: block;
+  height: 100%;
+  filter: drop-shadow(0 0 1px #ffe9d6) drop-shadow(0 0 4px #ff5a5a) drop-shadow(0 0 11px rgba(255, 20, 100, 0.85));
   transition: translate 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.ruby-coffin--dim {
-  filter: drop-shadow(0 10px 12px rgba(0, 0, 0, 0.75));
-}
-.group:hover .ruby-coffin {
+.group:hover .ruby-burn-edge {
   translate: 0 -4px;
 }
-.ruby-coffin-pic {
+.ruby-burn-pic {
+  display: block;
+  height: 100%;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+.ruby-burn--cold {
+  animation: none;
+}
+.ruby-burn--cold .ruby-burn-edge {
+  filter: drop-shadow(0 0 1px rgba(255, 176, 203, 0.7));
+}
+.ruby-burn--cold .ruby-burn-pic {
+  display: grid;
+  place-items: center;
+  background: #1d0a12;
+  color: #ffb0cb;
+}
+.ruby-sparks {
   position: absolute;
   inset: 0;
   overflow: hidden;
+  pointer-events: none;
 }
-.ruby-coffin-pic > * {
-  object-position: 50% 25%;
-}
-/* a faint wine tint, gone on hover */
-.ruby-coffin-pic::after {
-  content: "";
+.ruby-sparks i {
   position: absolute;
-  inset: 0;
-  background: rgba(40, 4, 16, 0.16);
-  transition: opacity 0.3s;
-}
-.group:hover .ruby-coffin-pic::after {
+  bottom: 0;
+  border-radius: 50%;
+  background: #ffc1b0;
+  box-shadow: 0 0 5px #ff5a5a;
+  /* where they are when nothing moves */
   opacity: 0;
+  animation: ruby-spark-rise linear infinite;
 }
-.ruby-coffin-mark {
-  filter: drop-shadow(0 0 3px rgba(255, 220, 230, 0.7));
+.ruby-sparks .ruby-spark-paper {
+  border-radius: 0;
+  box-shadow: none;
+  background: #ff6a6a;
+  clip-path: polygon(0 30%, 45% 0, 100% 25%, 80% 90%, 20% 100%);
 }
-.ruby-coffin-text {
-  font-weight: 600;
-  fill: #f6ecf1;
+@keyframes ruby-spark-rise {
+  0% { opacity: 0; transform: translate(0, 0) rotate(0); }
+  8% { opacity: 0.95; }
+  50% { transform: translate(14px, -160px) rotate(170deg); }
+  75% { opacity: 0.7; }
+  100% { opacity: 0; transform: translate(-6px, -320px) rotate(340deg); }
 }
-/* the flames flicker a little */
-.ruby-candle {
-  animation: ruby-candle 2.4s steps(12) infinite;
-}
-@keyframes ruby-candle {
-  0%, 100% { opacity: 1; }
-  22% { opacity: 0.82; }
-  38% { opacity: 0.97; }
-  61% { opacity: 0.76; }
-  80% { opacity: 0.94; }
+@media (prefers-reduced-motion: reduce) {
+  .ruby-fire,
+  .ruby-burn,
+  .ruby-sparks i {
+    animation: none;
+  }
+  .ruby-burn-edge {
+    transition: none;
+  }
 }
 .ruby-hub-tile {
   border: 1px solid rgba(255, 122, 168, 0.5);
@@ -2481,14 +2552,6 @@ html[data-classic-luxe="1"] .side-rail {
 .ruby-hub-tile:hover {
   border-color: #ffd6e4;
   box-shadow: 0 0 12px rgba(255, 20, 100, 0.7);
-}
-@media (prefers-reduced-motion: reduce) {
-  .ruby-candle {
-    animation: none;
-  }
-  .ruby-coffin {
-    transition: none;
-  }
 }
 /* Wallpaper Hub on sakura (SakuraOverview): an unrolled hand scroll, hanging scrolls */
 .sak-hub-type,
@@ -4269,24 +4332,44 @@ html[data-classic-luxe="1"] .side-rail {
   box-shadow: 0 0 14px rgba(245, 194, 255, 0.45);
   color: #1c1636;
 }
+/* pyre: black keys in one frame, the chosen one glows from below (the fire is a fixed
+   picture) with a hot line along its bottom */
 [data-accent="corruptruby"] .hub-target {
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
   border-color: rgba(255, 122, 168, 0.55);
   border-radius: 3px;
-  background: rgba(24, 4, 12, 0.7);
+  background: #0a0307;
 }
 [data-accent="corruptruby"] .hub-target-btn {
-  border-radius: 2px;
-  color: #ffd6e4;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 0;
+  color: #dba9ba;
+}
+[data-accent="corruptruby"] .hub-target-btn + .hub-target-btn {
+  border-left: 1px solid rgba(255, 122, 168, 0.25);
 }
 [data-accent="corruptruby"] .hub-target-btn:hover {
-  background: rgba(255, 20, 100, 0.18);
+  background: radial-gradient(90% 90% at 50% 110%, rgba(255, 20, 100, 0.32), transparent 80%);
+  color: #fff1f6;
 }
 [data-accent="corruptruby"] :is(.hub-target-btn--on, .hub-target-btn--on:hover) {
-  background: linear-gradient(180deg, #ff3d80, #b3083f);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 214, 228, 0.5),
-    0 0 14px rgba(255, 20, 100, 0.6);
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 150 60' preserveAspectRatio='none' width='150' height='60'%3E%3ClinearGradient id='g0' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23c00d45' stop-opacity='0'/%3E%3Cstop offset='.6' stop-color='%23c00d45' stop-opacity='.55'/%3E%3Cstop offset='1' stop-color='%23ff1464' stop-opacity='.8'/%3E%3C/linearGradient%3E%3Cfilter id='t0' x='-100' y='-60' width='350' height='220' filterUnits='userSpaceOnUse'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.016 .006' numOctaves='3' seed='12'/%3E%3CfeDisplacementMap in='SourceGraphic' scale='42' xChannelSelector='R' yChannelSelector='G'/%3E%3CfeGaussianBlur stdDeviation='1.6'/%3E%3C/filter%3E%3Crect x='-80' y='-3' width='310' height='123' fill='url(%23g0)' filter='url(%23t0)'/%3E%3ClinearGradient id='g1' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23ff1464' stop-opacity='0'/%3E%3Cstop offset='.6' stop-color='%23ff1464' stop-opacity='.55'/%3E%3Cstop offset='1' stop-color='%23ff6a6a' stop-opacity='.8'/%3E%3C/linearGradient%3E%3Cfilter id='t1' x='-100' y='-60' width='350' height='220' filterUnits='userSpaceOnUse'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.026 .009' numOctaves='3' seed='17'/%3E%3CfeDisplacementMap in='SourceGraphic' scale='30' xChannelSelector='R' yChannelSelector='G'/%3E%3CfeGaussianBlur stdDeviation='1.1'/%3E%3C/filter%3E%3Crect x='-80' y='14' width='310' height='106' fill='url(%23g1)' filter='url(%23t1)'/%3E%3ClinearGradient id='g2' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23ff5a7a' stop-opacity='0'/%3E%3Cstop offset='.6' stop-color='%23ff5a7a' stop-opacity='.55'/%3E%3Cstop offset='1' stop-color='%23ffc9a8' stop-opacity='.8'/%3E%3C/linearGradient%3E%3Cfilter id='t2' x='-100' y='-60' width='350' height='220' filterUnits='userSpaceOnUse'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.045 .014' numOctaves='3' seed='22'/%3E%3CfeDisplacementMap in='SourceGraphic' scale='18' xChannelSelector='R' yChannelSelector='G'/%3E%3CfeGaussianBlur stdDeviation='0.6000000000000001'/%3E%3C/filter%3E%3Crect x='-80' y='32' width='310' height='88' fill='url(%23g2)' filter='url(%23t2)'/%3E%3C/svg%3E") 0 100% / 100% 100% no-repeat,
+    radial-gradient(90% 100% at 50% 110%, rgba(255, 60, 110, 0.55), transparent 80%);
+  box-shadow: inset 0 -2px 0 #ff8a8a;
   color: #fff;
+  text-shadow:
+    0 0 5px #2a0612,
+    0 0 8px #ff1464;
+}
+/* so the bar stays one line in a narrow window */
+@media (max-width: 1100px) {
+  [data-accent="corruptruby"] .hub-target-btn {
+    padding: 0 11px;
+  }
 }
 
 /* ---- Wallpaper Hub: the badges of the places a slideshow runs on ---- */
@@ -11497,6 +11580,54 @@ html[data-holo-freq="2"] .month-access {
   outline-offset: -1px;
   backdrop-filter: blur(6px);
   box-shadow: 0 2px 10px rgba(124, 58, 237, 0.35);
+}
+
+/* A reward's tags (RewardSlot): small pills above the title, quieter than the tier so
+   the two never read as one. Per theme like the tier. */
+.reward-tag {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-brand-500) 28%, rgba(9, 9, 11, 0.72));
+  color: #f4f4f5;
+  border: 1px solid color-mix(in srgb, var(--color-brand-300) 45%, transparent);
+}
+.reward-tag-more {
+  background: rgba(9, 9, 11, 0.72);
+  color: #d4d4d8;
+}
+/* cyberpunk: cut-corner tags with a cyan rim (the tier keeps the yellow) */
+[data-accent="cyberpunk"] .reward-tag {
+  border-radius: 0;
+  border: 0;
+  background: rgba(8, 8, 8, 0.9);
+  color: #7df9ff;
+  outline: 1px solid rgba(0, 240, 255, 0.6);
+  outline-offset: -1px;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+[data-accent="cyberpunk"] .reward-tag-more {
+  color: #e4e4e7;
+  outline-color: rgba(228, 228, 231, 0.45);
+}
+/* sakura: soft petal pills */
+[data-accent="sakura"] .reward-tag {
+  border: 1px solid rgba(249, 168, 212, 0.55);
+  background: rgba(60, 20, 40, 0.78);
+  color: #ffe4f1;
+}
+/* iridescent: frosted glass with a pearl rim */
+[data-accent="iridescent"] .reward-tag {
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  backdrop-filter: blur(6px);
+}
+/* Pyre: a dark ember with a lit rim */
+[data-accent="corruptruby"] .reward-tag {
+  border: 1px solid rgba(255, 122, 168, 0.55);
+  background: rgba(22, 7, 13, 0.85);
+  color: #ffd6e4;
+  box-shadow: 0 0 6px rgba(255, 20, 100, 0.35);
 }
 
 /* ---- Sakura: the top bar ------------------------------------------------- */

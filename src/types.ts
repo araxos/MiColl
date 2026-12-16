@@ -99,6 +99,8 @@ export interface Reward {
   notes?: string | null;
   /** A short note on the card under the tier ("Bonus PSD"), Mark › Card note. */
   cardNote?: string | null;
+  /** The user's tags ("2B", "Bunny", "Halloween"), Mark › Tags. */
+  tags?: string[];
   /** Added but never opened -> shows the "new" badge. Cleared when the viewer opens it. */
   fresh?: boolean;
   /** The user put this on the wishlist (template "missing" rewards don't count). */

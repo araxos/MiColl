@@ -58,3 +58,55 @@ export const setDockWallpapers = (on: boolean) => write(WALLPAPERS_KEY, on);
 export const useDockWallpapers = () => useFlag(WALLPAPERS_KEY);
 export const setDockNotes = (on: boolean) => write(NOTES_KEY, on);
 export const useDockNotes = () => useFlag(NOTES_KEY);
+const TAGS_KEY = "micoll.dockTags";
+export const setDockTags = (on: boolean) => write(TAGS_KEY, on);
+export const useDockTags = () => useFlag(TAGS_KEY);
+
+/* The order of the Dock's pages, dragged in its gear panel. */
+const ORDER_KEY = "micoll.dockOrder";
+const DOCK_PAGES = ["dashboard", "wallpapers", "tags", "notes", "achievements", "wishlist", "graveyard"] as const;
+export type DockPage = (typeof DOCK_PAGES)[number];
+
+/** The saved order. Unknown pages drop out, one it doesn't know yet (added by an update)
+ *  goes behind the page it follows by default. */
+function readOrder(): DockPage[] {
+  let saved: unknown = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(ORDER_KEY) ?? "null");
+  } catch {
+    /* broken: the default */
+  }
+  const list = Array.isArray(saved) ? saved : [];
+  const out = DOCK_PAGES.filter((p) => list.includes(p)).sort((a, b) => list.indexOf(a) - list.indexOf(b));
+  if (!out.length) return [...DOCK_PAGES];
+  DOCK_PAGES.forEach((p, i) => {
+    if (!out.includes(p)) out.splice(i === 0 ? 0 : out.indexOf(DOCK_PAGES[i - 1]) + 1, 0, p);
+  });
+  return out;
+}
+
+/** Put a page before or after another one. */
+export function moveDockPage(id: DockPage, to: DockPage, side: "before" | "after"): void {
+  if (id === to) return;
+  const order = readOrder().filter((p) => p !== id);
+  order.splice(order.indexOf(to) + (side === "after" ? 1 : 0), 0, id);
+  try {
+    localStorage.setItem(ORDER_KEY, JSON.stringify(order));
+  } catch {
+    /* ignore */
+  }
+  queuePrefsSync();
+  listeners.forEach((l) => l());
+}
+
+export function useDockOrder(): DockPage[] {
+  const [order, setOrder] = useState(readOrder);
+  useEffect(() => {
+    const l = () => setOrder(readOrder());
+    listeners.add(l);
+    return () => {
+      listeners.delete(l);
+    };
+  }, []);
+  return order;
+}

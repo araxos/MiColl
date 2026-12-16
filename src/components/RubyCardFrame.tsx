@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useFx, useFxIdle } from "@/lib/fx";
+import { useRubyStill } from "@/lib/rubyStill";
 import { cn } from "@/lib/utils";
 
 /**
@@ -16,6 +17,17 @@ export const RUBY_CARD_CLIP =
   "polygon(var(--ruby-cut) 0, calc(100% - var(--ruby-cut)) 0, 100% var(--ruby-cut), 100% calc(100% - var(--ruby-cut)), calc(100% - var(--ruby-cut)) 100%, var(--ruby-cut) 100%, 0 calc(100% - var(--ruby-cut)), 0 var(--ruby-cut))";
 
 type Tone = "neon" | "chrome";
+
+/**
+ * The framed cards only move under the mouse: the breathing glow, the pink light, the
+ * flickering name, the drifting haze and the embers. On a full dashboard they ran on every
+ * card at once and cost most of the speed. false = they always run again, like before
+ * December 2026 (index.css .ruby-calm hangs on it, nothing else to change).
+ */
+const ONLY_UNDER_MOUSE = true;
+const CALM = ONLY_UNDER_MOUSE ? "ruby-calm" : undefined;
+/** The framed card's name (ArtistCard). */
+export const RUBY_NAME = cn("ruby-frame-name", CALM);
 
 /** The reference card. */
 const REF_W = 340;
@@ -94,6 +106,9 @@ export function RubyCardFrame({ tone }: { tone: Tone }) {
 
   const { w, h } = size;
   const s = w / REF_W;
+  // the frame and its glow as finished pictures, the live drawing below is for the first
+  // card of a size and for a template card's moves under the mouse
+  const still = useRubyStill(tone, w, h, Math.ceil(64 * Math.max(s, 0.62)), ref);
   // lines thin out slower than the card, a small card keeps a readable frame
   const line = (x: number) => x * Math.max(s, 0.62);
   const neon = tone === "neon";
@@ -146,21 +161,30 @@ export function RubyCardFrame({ tone }: { tone: Tone }) {
       {w > 0 && (
         <>
           {/* the glow on its own layer: only its opacity moves, nothing is redrawn */}
-          <svg className="ruby-frame-glow absolute inset-0 overflow-visible" width={w} height={h}>
-            <path
-              d={outer}
-              fill="none"
-              stroke={glow}
-              strokeWidth={line(neon ? 2 : 3)}
-              style={{ filter: halo }}
-            />
-          </svg>
+          {still ? (
+            <StillPicture src={still.glow} pad={still.pad} w={w} h={h} className={cn("ruby-frame-glow", CALM)} />
+          ) : (
+            <svg
+              data-still="glow"
+              className={cn("ruby-frame-glow absolute inset-0 overflow-visible", CALM)}
+              width={w}
+              height={h}
+            >
+              <path
+                d={outer}
+                fill="none"
+                stroke={glow}
+                strokeWidth={line(neon ? 2 : 3)}
+                style={{ filter: halo }}
+              />
+            </svg>
+          )}
           {/* now and then a pink light slides over the silver: fades only, nothing is redrawn */}
           {neon &&
             sheenDelay.map((delay, i) => (
               <svg
                 key={delay}
-                className={cn("ruby-frame-sheen absolute inset-0 overflow-visible", i === 1 && "ruby-frame-sheen--b")}
+                className={cn("ruby-frame-sheen absolute inset-0 overflow-visible", i === 1 && "ruby-frame-sheen--b", CALM)}
                 style={{ animationDelay: delay }}
                 width={w}
                 height={h}
@@ -183,7 +207,18 @@ export function RubyCardFrame({ tone }: { tone: Tone }) {
                 />
               </svg>
             ))}
-          <svg className="absolute inset-0 overflow-visible" width={w} height={h}>
+          {still && (
+            <StillPicture src={still.frame} pad={still.pad} w={w} h={h} className={neon ? "ruby-still" : undefined} />
+          )}
+          {/* a plain card never moves, its picture is all it needs. A template card's live
+              frame waits unseen behind the picture and takes over under the mouse */}
+          {(!still || neon) && (
+          <svg
+            data-still="frame"
+            className={cn("absolute inset-0 overflow-visible", still && "ruby-live")}
+            width={w}
+            height={h}
+          >
             <defs>
               <linearGradient id={chromeId} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0" stopColor="#F4F6FA" />
@@ -319,9 +354,23 @@ export function RubyCardFrame({ tone }: { tone: Tone }) {
               </g>
             )}
           </svg>
+          )}
         </>
       )}
     </div>
+  );
+}
+
+/** One of the finished pictures, laid over the card with its room around it. */
+function StillPicture({ src, pad, w, h, className }: { src: string; pad: number; w: number; h: number; className?: string }) {
+  return (
+    <img
+      src={src}
+      alt=""
+      draggable={false}
+      className={cn("absolute max-w-none", className)}
+      style={{ left: -pad, top: -pad, width: w + 2 * pad, height: h + 2 * pad }}
+    />
   );
 }
 
@@ -380,10 +429,10 @@ function useBurst(): boolean {
 
 /**
  * The frame's embers, in a burst instead of a steady stream. Also on finished month
- * cards. Needs a [container-type:size] parent.
+ * cards. `now` = don't wait for the next burst. Needs a [container-type:size] parent.
  */
-export function RubyEmbers({ count }: { count: number }) {
-  const burst = useBurst();
+export function RubyEmbers({ count, now = false }: { count: number; now?: boolean }) {
+  const burst = useBurst() || now;
   const embers = useMemo(
     () =>
       Array.from({ length: count }, () => ({
@@ -460,12 +509,30 @@ function RubySparks() {
  */
 export function RubyCardScreen({ tone }: { tone: Tone }) {
   const anim = useFx("holo");
+  const ref = useRef<HTMLDivElement>(null);
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    const card = ref.current?.closest(".group");
+    if (!ONLY_UNDER_MOUSE || !card) return;
+    const enter = () => setOver(true);
+    const leave = () => setOver(false);
+    card.addEventListener("pointerenter", enter);
+    card.addEventListener("pointerleave", leave);
+    return () => {
+      card.removeEventListener("pointerenter", enter);
+      card.removeEventListener("pointerleave", leave);
+    };
+  }, []);
   return (
-    <div aria-hidden className="pointer-events-none absolute inset-0 z-[15] overflow-hidden [container-type:size]">
+    <div
+      ref={ref}
+      aria-hidden
+      className={cn("pointer-events-none absolute inset-0 z-[15] overflow-hidden [container-type:size]", CALM)}
+    >
       <div className={cn("ruby-haze ruby-haze--a", tone === "chrome" && "ruby-haze--chrome")} />
       {tone === "neon" && <div className="ruby-haze ruby-haze--b" />}
       <div className="ruby-grain" />
-      {anim && <RubyEmbers count={tone === "neon" ? 10 : 7} />}
+      {anim && (over || !ONLY_UNDER_MOUSE) && <RubyEmbers count={tone === "neon" ? 10 : 7} now={over} />}
     </div>
   );
 }

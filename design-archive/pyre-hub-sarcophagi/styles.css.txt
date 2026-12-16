@@ -1,0 +1,139 @@
+/* the stage: steps over the full width, the sarcophagi in the middle of them */
+.ruby-crypt {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: flex-end;
+  justify-content: center;
+  container-type: inline-size;
+}
+.ruby-crypt-steps {
+  position: absolute;
+  inset: auto 0 0;
+  height: 58px;
+  background:
+    repeating-linear-gradient(rgba(170, 120, 136, 0.55) 0 1px, transparent 1px 14.5px),
+    linear-gradient(#241016 25%, #1b0b11 25% 50%, #12070b 50% 75%, #0c0408 75%);
+}
+.ruby-crypt-row {
+  position: relative;
+  display: flex;
+  gap: 24px;
+  padding: 0 98px;
+  margin-bottom: 56px;
+  transform-origin: 50% 100%;
+}
+/* a narrow window: the whole group smaller */
+@container (max-width: 785px) {
+  .ruby-crypt-row {
+    scale: 0.84;
+  }
+}
+@container (max-width: 655px) {
+  .ruby-crypt-row {
+    scale: 0.66;
+  }
+}
+@container (max-width: 515px) {
+  .ruby-crypt-row {
+    scale: 0.5;
+  }
+}
+.ruby-crypt-roses {
+  position: absolute;
+  bottom: -18px;
+  left: 50%;
+  translate: -50% 0;
+}
+.ruby-crypt-candles {
+  position: absolute;
+  bottom: -30px;
+  left: 0;
+}
+.ruby-crypt-candles--r {
+  right: 0;
+  left: auto;
+  scale: -1 1;
+}
+.ruby-crypt-one {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  padding: 26px 0 8px;
+  border-bottom: 1px solid #6d4a55;
+}
+.ruby-crypt-one-roses {
+  position: absolute;
+  bottom: -10px;
+  left: 50%;
+  translate: -50% 0;
+}
+.ruby-crypt-one-candles {
+  position: absolute;
+  bottom: 2px;
+  left: calc(50% - 112px);
+}
+.ruby-crypt-one-candles--r {
+  right: calc(50% - 112px);
+  left: auto;
+  scale: -1 1;
+}
+.ruby-coffin {
+  position: relative;
+  flex: none;
+  transform-origin: 50% 100%;
+  filter: drop-shadow(0 10px 12px rgba(0, 0, 0, 0.75)) drop-shadow(0 0 6px rgba(255, 60, 100, 0.45));
+  transition: translate 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ruby-coffin--dim {
+  filter: drop-shadow(0 10px 12px rgba(0, 0, 0, 0.75));
+}
+.group:hover .ruby-coffin {
+  translate: 0 -4px;
+}
+.ruby-coffin-pic {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.ruby-coffin-pic > * {
+  object-position: 50% 25%;
+}
+/* a faint wine tint, gone on hover */
+.ruby-coffin-pic::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(40, 4, 16, 0.16);
+  transition: opacity 0.3s;
+}
+.group:hover .ruby-coffin-pic::after {
+  opacity: 0;
+}
+.ruby-coffin-mark {
+  filter: drop-shadow(0 0 3px rgba(255, 220, 230, 0.7));
+}
+.ruby-coffin-text {
+  font-weight: 600;
+  fill: #f6ecf1;
+}
+/* the flames flicker a little */
+.ruby-candle {
+  animation: ruby-candle 2.4s steps(12) infinite;
+}
+@keyframes ruby-candle {
+  0%, 100% { opacity: 1; }
+  22% { opacity: 0.82; }
+  38% { opacity: 0.97; }
+  61% { opacity: 0.76; }
+  80% { opacity: 0.94; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ruby-candle {
+    animation: none;
+  }
+  .ruby-coffin {
+    transition: none;
+  }
+}

@@ -1,20 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Gift, LayoutDashboard, NotebookPen, Settings, Trophy, Wallpaper } from "lucide-react";
+import { Gift, GripVertical, LayoutDashboard, NotebookPen, Settings, Tags, Trophy, Wallpaper } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { AppLogo } from "@/components/AppLogo";
 import { useT } from "@/lib/i18n";
 import { useReturnToDashboard } from "@/lib/nav";
 import { scrollPageToTop } from "@/lib/pageScroll";
 import {
+  moveDockPage,
   setDockNotes,
+  setDockTags,
   setDockWallpapers,
   setSidebarText,
   useDockNotes,
+  useDockOrder,
+  useDockTags,
   useDockWallpapers,
   useSidebar,
   useSidebarText,
+  type DockPage,
 } from "@/lib/sidebar";
+import { useDragReorder } from "@/lib/useDragReorder";
 import { setWishlistButton, useWishlistButton } from "@/lib/wishlistButton";
 import { setAchievementsOn, useAchievementsOn, useFreshCoins } from "@/lib/achievements";
 import { setGraveyardButton, setGraveyardMode, useGraveyardButton, useGraveyardMode } from "@/lib/graveyard";
@@ -26,7 +32,8 @@ import { cn } from "@/lib/utils";
 
 /**
  * The Dock: the bar on the left of every page: the logo (hides it), the app's main pages
- * (Dashboard, Wallpaper Hub, Notes, Achievements), the wishlist and the graveyard, and the bar's own settings at the bottom. With the mouse on the page buttons it opens over the
+ * (Dashboard, Wallpaper Hub, Tags, Notes, Achievements), the wishlist and the graveyard, and
+ * the bar's own settings at the bottom. With the mouse on the page buttons it opens over the
  * page with their names (if they're on); the top bar stays uncovered. The theme looks are
  * in index.css (.side-*).
  */
@@ -58,16 +65,41 @@ function Rail() {
   );
 }
 
-/** The gear at the bar's bottom: a small panel next to it with the bar's own settings. */
+/** The gear at the bar's bottom: a small panel next to it with the bar's own settings:
+ *  the names, which pages show and (dragging their rows) in which order. */
 function SideSettings() {
   const t = useT();
   const text = useSidebarText();
   const wallpapers = useDockWallpapers();
+  const tags = useDockTags();
   const notes = useDockNotes();
   const achievements = useAchievementsOn();
   const wishlist = useWishlistButton();
   const graveyard = useGraveyardButton();
+  const order = useDockOrder();
   const [open, setOpen] = useState(false);
+  const { start, dragId, dropAt } = useDragReorder("dock-pages", "y", open, (id, at) =>
+    moveDockPage(id as DockPage, at.id as DockPage, at.side),
+  );
+  // no switch on the dashboard, it always shows
+  const rows: Record<DockPage, { label: string; checked?: boolean; onChange?: (v: boolean) => void }> = {
+    dashboard: { label: t("Dashboard") },
+    wallpapers: { label: t("Wallpaper Hub"), checked: wallpapers, onChange: setDockWallpapers },
+    tags: { label: t("Tags"), checked: tags, onChange: setDockTags },
+    notes: { label: t("Notes"), checked: notes, onChange: setDockNotes },
+    // off: no page and no messages, counting goes on
+    achievements: { label: t("Achievements"), checked: achievements, onChange: setAchievementsOn },
+    wishlist: { label: t("Wishlist"), checked: wishlist, onChange: setWishlistButton },
+    graveyard: {
+      label: t("Graveyard"),
+      checked: graveyard,
+      onChange: (v) => {
+        // a hidden graveyard isn't left switched on
+        if (!v) setGraveyardMode(false);
+        setGraveyardButton(v);
+      },
+    },
+  };
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
@@ -102,25 +134,28 @@ function SideSettings() {
             />
             <div className="side-pop fixed bottom-2 left-14 z-[71] min-w-[13rem] p-1.5">
               <SettingRow label={t("Hide text")} checked={!text} onChange={(v) => setSidebarText(!v)} />
-              {/* which pages the Dock shows (the dashboard always) */}
+              {/* which pages the Dock shows, and their order */}
               <div className="side-pop-rule mx-2 my-1 h-px" />
               <p className="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide opacity-60">
                 {t("Show in the bar")}
               </p>
-              <SettingRow label={t("Wallpaper Hub")} checked={wallpapers} onChange={setDockWallpapers} />
-              <SettingRow label={t("Notes")} checked={notes} onChange={setDockNotes} />
-              {/* off: no page and no messages, counting goes on */}
-              <SettingRow label={t("Achievements")} checked={achievements} onChange={setAchievementsOn} />
-              <SettingRow label={t("Wishlist")} checked={wishlist} onChange={setWishlistButton} />
-              <SettingRow
-                label={t("Graveyard")}
-                checked={graveyard}
-                onChange={(v) => {
-                  // a hidden graveyard isn't left switched on
-                  if (!v) setGraveyardMode(false);
-                  setGraveyardButton(v);
-                }}
-              />
+              {order.map((id) => (
+                <div
+                  key={id}
+                  data-reorder="dock-pages"
+                  data-reorder-id={id}
+                  data-drop={dropAt?.id === id ? dropAt.side : undefined}
+                  title={t("Drag to change the order")}
+                  onPointerDown={(e) => start(e, id)}
+                  className={cn(
+                    "side-pop-sort relative touch-none",
+                    dragId ? "cursor-grabbing" : "cursor-grab",
+                    dragId === id && "opacity-40",
+                  )}
+                >
+                  <SettingRow grip {...rows[id]} />
+                </div>
+              ))}
             </div>
           </>,
           document.body,
@@ -131,14 +166,30 @@ function SideSettings() {
 
 function SettingRow({
   label,
-  checked,
+  checked = false,
   onChange,
+  grip = false,
 }: {
   label: string;
-  checked: boolean;
-  onChange: (v: boolean) => void;
+  checked?: boolean;
+  /** Without it the row has no switch (it can only be moved). */
+  onChange?: (v: boolean) => void;
+  /** A handle in front: the row can be dragged. */
+  grip?: boolean;
 }) {
   const accent = useAccent();
+  const name = (
+    <span className="flex items-center gap-1.5">
+      {grip && <GripVertical className="-ml-1 h-3.5 w-3.5 shrink-0 opacity-45" />}
+      {label}
+    </span>
+  );
+  if (!onChange)
+    return (
+      <div className="side-pop-row flex w-full items-center whitespace-nowrap px-2.5 py-2 text-sm font-medium">
+        {name}
+      </div>
+    );
   return (
     <button
       type="button"
@@ -146,9 +197,12 @@ function SettingRow({
       aria-checked={checked}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => onChange(!checked)}
-      className="side-pop-row flex w-full items-center justify-between gap-6 whitespace-nowrap px-2.5 py-2 text-left text-sm font-medium"
+      className={cn(
+        "side-pop-row flex w-full items-center justify-between gap-6 whitespace-nowrap px-2.5 py-2 text-left text-sm font-medium",
+        grip && "cursor-[inherit]",
+      )}
     >
-      {label}
+      {name}
       <span
         data-on={checked || undefined}
         className={cn(
@@ -203,6 +257,14 @@ export function LogoMenu() {
   );
 }
 
+interface Page {
+  path: string;
+  Icon: typeof Gift;
+  title: string;
+  here: boolean;
+  go?: () => void;
+}
+
 /** The main pages as buttons, the panel around them opens with the mouse on the list. */
 function PageList({ onPick }: { onPick?: () => void }) {
   const t = useT();
@@ -211,7 +273,9 @@ function PageList({ onPick }: { onPick?: () => void }) {
   const { pathname } = useLocation();
   const safe = useSafeMode();
   const showWallpapers = useDockWallpapers();
+  const showTags = useDockTags() && !safe;
   const showNotes = useDockNotes();
+  const order = useDockOrder();
   const showAchievements = useAchievementsOn();
   // coins not looked at yet: a dot on the trophy
   const freshCoins = useFreshCoins();
@@ -222,47 +286,56 @@ function PageList({ onPick }: { onPick?: () => void }) {
   const onNotes = pathname.startsWith("/notes");
   const onAchievements = pathname.startsWith("/achievements");
   const onWishlist = pathname.startsWith("/wishlist");
+  const onTags = pathname.startsWith("/tags");
   // the graveyard is the dashboard in another mode, lit only there
   const graveyardLit = graveyardMode && pathname === "/";
   // the pages next to the dashboard; Dashboard from one of them goes back to where it was
-  const aside = onWallpapers || onNotes || onAchievements;
+  const aside = onWallpapers || onTags || onNotes || onAchievements || onWishlist;
 
-  // creators, settings… hang under the dashboard
-  const pages: { path: string; Icon: typeof Gift; title: string; here: boolean; go?: () => void }[] = [
-    {
+  // a hidden page is left out
+  const all: Record<DockPage, Page | false> = {
+    // creators, settings… hang under the dashboard
+    dashboard: {
       path: "/",
       Icon: LayoutDashboard,
       title: t("Dashboard"),
-      here: !aside && !onWishlist && !graveyardLit,
+      here: !aside && !graveyardLit,
       // the dashboard leaves the graveyard
       go: graveyardLit ? () => setGraveyardMode(false) : undefined,
     },
-    ...(showWallpapers ? [{ path: "/wallpapers", Icon: Wallpaper, title: t("Wallpaper Hub"), here: onWallpapers }] : []),
-    ...(showNotes ? [{ path: "/notes", Icon: NotebookPen, title: t("Notes"), here: onNotes }] : []),
-    ...(showAchievements
-      ? [{ path: "/achievements", Icon: Trophy, title: t("Achievements"), here: onAchievements }]
-      : []),
-    ...(showWishlist ? [{ path: "/wishlist", Icon: Gift, title: t("Wishlist"), here: onWishlist }] : []),
-    ...(showGraveyard
-      ? [
-          {
-            path: "graveyard",
-            Icon: GraveyardIcon as typeof Gift,
-            title: t("Graveyard"),
-            here: graveyardLit,
-            // a switch, not a page: on the dashboard it turns it on and off
-            go: () => {
-              if (pathname === "/") {
-                setGraveyardMode(!graveyardMode);
-              } else {
-                setGraveyardMode(true);
-                navigate("/");
-              }
-            },
-          },
-        ]
-      : []),
-  ];
+    wallpapers: showWallpapers && {
+      path: "/wallpapers",
+      Icon: Wallpaper,
+      title: t("Wallpaper Hub"),
+      here: onWallpapers,
+    },
+    // rewards by tag, across creators
+    tags: showTags && { path: "/tags", Icon: Tags, title: t("Tags"), here: onTags },
+    notes: showNotes && { path: "/notes", Icon: NotebookPen, title: t("Notes"), here: onNotes },
+    achievements: showAchievements && {
+      path: "/achievements",
+      Icon: Trophy,
+      title: t("Achievements"),
+      here: onAchievements,
+    },
+    wishlist: showWishlist && { path: "/wishlist", Icon: Gift, title: t("Wishlist"), here: onWishlist },
+    graveyard: showGraveyard && {
+      path: "graveyard",
+      Icon: GraveyardIcon as typeof Gift,
+      title: t("Graveyard"),
+      here: graveyardLit,
+      // a switch, not a page: on the dashboard it turns it on and off
+      go: () => {
+        if (pathname === "/") {
+          setGraveyardMode(!graveyardMode);
+        } else {
+          setGraveyardMode(true);
+          navigate("/");
+        }
+      },
+    },
+  };
+  const pages = order.map((id) => all[id]).filter((p): p is Page => !!p);
 
   return (
     <div className="side-list flex flex-col gap-1.5">
