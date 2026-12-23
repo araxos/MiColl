@@ -2129,6 +2129,14 @@ export async function getRewardTags(): Promise<{ tag: string; count: number }[]>
   return invoke<{ tag: string; count: number }[]>("reward_tags");
 }
 
+/**
+ * Rename a tag on every reward that has it, null deletes it everywhere. A name that's
+ * already a tag merges the two. Returns how many rewards changed.
+ */
+export async function replaceRewardTag(tag: string, to: string | null): Promise<number> {
+  return invoke<number>("replace_reward_tag", { tag, to });
+}
+
 export async function setPeriodNotes(periodId: string, notes: string | null): Promise<void> {
   await invoke("set_period_notes", { periodId: Number(periodId), notes });
 }

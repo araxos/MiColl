@@ -14008,6 +14008,20 @@ fn reward_tags(db: State<Db>) -> Result<Vec<TagCount>, String> {
     Ok(db::reward_tag_counts(&conn).map_err(map_err)?.into_iter().map(|(tag, count)| TagCount { tag, count }).collect())
 }
 
+/// Rename a tag on every reward that has it, or delete it everywhere (to = None). A name
+/// that's already a tag merges the two. One history entry. How many rewards changed.
+#[tauri::command]
+fn replace_reward_tag(db: State<Db>, tag: String, to: Option<String>) -> Result<u32, String> {
+    if to.as_deref().is_some_and(|t| db::clean_tag(t).is_none()) {
+        return Err("The new name is empty.".into());
+    }
+    let conn = db.conn();
+    let ids = db::rewards_with_tag(&conn, &tag).map_err(map_err)?;
+    let n = logged_marks(&conn, "reward", "tags", &ids, || db::replace_tag(&conn, &ids, &tag, to.as_deref()))?;
+    db::checkpoint(&conn);
+    Ok(n)
+}
+
 /// A month card's notes (Details), blank clears them.
 #[tauri::command]
 fn set_period_notes(db: State<Db>, period_id: i64, notes: Option<String>) -> Result<(), String> {
@@ -15168,6 +15182,7 @@ pub fn run() {
             set_rewards_tags,
             change_rewards_tags,
             reward_tags,
+            replace_reward_tag,
             set_artist_tiers,
             remove_artist_tier,
             inbox_scan,

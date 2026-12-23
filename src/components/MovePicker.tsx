@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { X, FolderInput, Folder, Check, Plus, ImagePlus } from "lucide-react";
@@ -11,9 +11,10 @@ import { useAccent } from "@/lib/theme";
 import { addPlatform, isMiscPlatform, usePlatformOptions } from "@/lib/platformRegistry";
 import { cn } from "@/lib/utils";
 import { useT, useTf, useTp } from "@/lib/i18n";
-import { ownRewards } from "@/types";
+import { ownRewards, type Month } from "@/types";
 import { NameCombo } from "@/components/NameCombo";
 import { customMonthNames, customYearNames } from "@/lib/customOrder";
+import { isNamedCard, NAMED_CARD_MAX, type MoveDest, type NewPeriod } from "@/lib/moveDest";
 
 const MONTH_NAMES = [
   "january", "february", "march", "april", "may", "june",
@@ -43,10 +44,12 @@ function destLabel(year: number | null, month: number | null): string {
 }
 
 /**
- * Label of a row in the Month column ("2026" and "Misc" should look like destinations too).
+ * Small text behind a row in the Month column: "2026" and "Misc" should look like
+ * destinations too, and a named card doesn't say where it is.
  */
-function monthHint(m: { year: number | null; month: number | null; number?: number | null }): string {
+function monthHint(m: Month): string {
   if (m.number != null) return "";
+  if (isNamedCard(m)) return m.year == null ? "Misc" : String(m.year);
   if (m.year == null) return m.month == null ? "no date" : "";
   if (m.month == null) return "whole year";
   return "";
@@ -57,10 +60,22 @@ function monthHint(m: { year: number | null; month: number | null; number?: numb
  * Declared at module level on purpose: inside the render they would be a new
  * component every time and autoFocus would steal the cursor while typing.
  */
-function PickerCol({ children, label }: { children: React.ReactNode; label: string }) {
+function PickerCol({
+  children,
+  label,
+  footer,
+  wide = false,
+}: {
+  children: React.ReactNode;
+  label: string;
+  /** For the longer names in the Month column. */
+  wide?: boolean;
+  /** Stays below the list: what can be made new here (in sight with a long list too). */
+  footer?: React.ReactNode;
+}) {
   const dlg = useDialogTheme();
   return (
-    <div className={cn("flex w-44 shrink-0 flex-col border-r last:border-r-0", dlg.divider)}>
+    <div className={cn("flex shrink-0 flex-col border-r last:grow last:border-r-0", wide ? "w-56" : "w-44", dlg.divider)}>
       <div
         className={cn(
           "border-b px-3 py-1.5 text-[11px] font-medium uppercase tracking-wide text-zinc-500",
@@ -69,7 +84,8 @@ function PickerCol({ children, label }: { children: React.ReactNode; label: stri
       >
         {label}
       </div>
-      <div className="flex-1 overflow-y-auto p-1">{children}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-1">{children}</div>
+      {footer && <div className={cn("shrink-0 border-t p-1", dlg.divider)}>{footer}</div>}
     </div>
   );
 }
@@ -87,8 +103,15 @@ function PickerRow({
 }) {
   const dlg = useDialogTheme();
   const hard = useAccent() === "cyberpunk"; // square corners, like the rest of it
+  // opened at the source: in a long list that row may be out of sight
+  const ref = useRef<HTMLButtonElement>(null);
+  const atOpen = useRef(active);
+  useEffect(() => {
+    if (atOpen.current) ref.current?.scrollIntoView({ block: "nearest" });
+  }, []);
   return (
     <button
+      ref={ref}
       disabled={disabled}
       onClick={onClick}
       className={cn(
@@ -107,8 +130,40 @@ function PickerRow({
   );
 }
 
+/** "+ New …" at the end of a column. */
+function NewRow({ label, hint, active = false, onClick }: { label: string; hint?: string; active?: boolean; onClick: () => void }) {
+  const dlg = useDialogTheme();
+  return (
+    <PickerRow active={active} onClick={onClick}>
+      <Plus className={cn("h-3.5 w-3.5 shrink-0", dlg.accentText)} />
+      <span className={cn("truncate", dlg.accentText)}>{label}</span>
+      {hint && <span className="shrink-0 text-[10px] text-zinc-500">{hint}</span>}
+    </PickerRow>
+  );
+}
+
+/** Head of an inline form: what it makes, and an X that closes it. */
+function FormHead({ label, onClose }: { label: string; onClose: () => void }) {
+  const t = useT();
+  return (
+    <div className="flex items-center justify-between gap-2 px-0.5">
+      <span className="truncate text-xs font-medium text-zinc-300">{label}</span>
+      <button
+        onClick={onClose}
+        title={t("Cancel")}
+        aria-label={t("Cancel")}
+        className="shrink-0 text-zinc-500 hover:text-zinc-300"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}
+
 /**
- * Pick a destination: Artist -> Platform -> Month (-> Reward when moving files).
+ * Pick a destination: Creator -> Platform -> Month (-> Reward when moving files).
+ * What's missing on the way (platform, year/month, card, folder) can be typed right in
+ * its column, it's made when the move starts.
  * Used by the right-click "Move to..." actions.
  */
 export function MovePicker({
@@ -136,20 +191,7 @@ export function MovePicker({
   excludeRewardId?: string;
   /** Rewards being moved (can't merge a reward into itself). */
   excludeRewardIds?: string[];
-  onPick: (dest: {
-    periodId?: string;
-    rewardId?: string;
-    /** A year/month that doesn't exist yet, the caller creates it and then moves. */
-    newPeriod?: {
-      artistId: string;
-      platform: string | null;
-      /** null = the "Misc" bucket (a real destination). */
-      year: number | null;
-      month: number | null;
-      /** Custom style: the typed names, set instead of year and month. */
-      custom?: { year: string | null; month: string | null };
-    };
-  }) => void;
+  onPick: (dest: MoveDest) => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -169,10 +211,13 @@ export function MovePicker({
   const [pId, setPId] = useState<string | null>(initPlatform);
   const [mId, setMId] = useState<string | null>(initPlatform ? excludeMonthId ?? null : null);
   const [rId, setRId] = useState<string | null>(null);
-  // inline "new year/month" form (rewards mode only)
-  const [newOpen, setNewOpen] = useState(false);
+  // the open form in the Month column. "misc" = the Misc folder that isn't there yet
+  const [form, setForm] = useState<"period" | "card" | "misc" | null>(null);
   const [newYear, setNewYear] = useState(String(new Date().getFullYear()));
   const [newMonth, setNewMonth] = useState("");
+  const [cardName, setCardName] = useState("");
+  // the new folder's name (files mode), null = its field is closed
+  const [folder, setFolder] = useState<string | null>(null);
   // a new platform for this creator. It only exists through its periods,
   // so picking it opens the year/month form and the move creates both
   const [newPlat, setNewPlat] = useState<string | null>(null);
@@ -183,47 +228,25 @@ export function MovePicker({
   const month = platform?.months.find((m) => m.id === mId);
   // years and months have names here, not numbers
   const custom = platform?.releaseStyle === "custom";
+  // cards with their own name are for monthly platforms
+  const style = platform?.releaseStyle ?? (platform?.noDates ? "none" : "monthly");
+  const cardsHere = !!platform && style === "monthly";
   // collab-only months and borrowed rewards can't be targets (no DB row, other creator's
   // files)
   const months = (platform?.months ?? []).filter((m) => !m.collabOnly);
-  const monthRewards = month ? ownRewards(month) : [];
   const isExcludedReward = (id: string) =>
     id === excludeRewardId || (excludeRewardIds?.includes(id) ?? false);
 
   // the platform's "Misc" (no year, no month), if it has one
   const miscMonth = months.find((m) => m.year == null && m.month == null && m.number == null);
-  // a platform picked but no month: the move goes into its Misc (made when missing)
-  const toMisc = mode === "rewards" && !mId && !rId && !newOpen && (!!platform || !!newPlat);
+  // moving rewards, a platform picked but no month: they go into its Misc (made when
+  // missing). Files need a reward, so there the Misc is picked like a month
+  const toMisc =
+    form === "misc" ||
+    (mode === "rewards" && !mId && !rId && !form && (!!platform || !!newPlat));
   const miscIsSource = !!miscMonth && miscMonth.id === excludeMonthId;
 
-  // rewards mode: a reward -> merge, a month -> move next to it (not the source month),
-  // only a platform -> its Misc. images mode: must be a reward.
-  const canMove =
-    mode === "rewards"
-      ? !!rId || (!!mId && mId !== excludeMonthId) || (toMisc && !miscIsSource)
-      : !!rId;
-  const confirm = () => {
-    if (rId) onPick({ rewardId: rId });
-    else if (mode === "rewards" && mId && mId !== excludeMonthId) onPick({ periodId: mId });
-    else if (toMisc && !miscIsSource && aId) {
-      if (miscMonth) {
-        onPick({ periodId: miscMonth.id });
-        return;
-      }
-      if (newPlat) addPlatform(newPlat);
-      onPick({
-        newPeriod: {
-          artistId: aId,
-          platform: platform?.name ?? newPlat ?? null,
-          year: null,
-          month: null,
-          custom: custom ? { year: null, month: null } : undefined,
-        },
-      });
-    }
-  };
-
-  // create a new period and move into it. An empty year = the "Misc" bucket
+  // the typed year/month. An empty year = the "Misc" bucket
   const yearBlank = !newYear.trim();
   const newYearNum = yearBlank || custom ? null : Number(newYear.trim());
   const parsedMonth = parseMonth(newMonth);
@@ -235,32 +258,125 @@ export function MovePicker({
     (newYearNum !== null && Number.isInteger(newYearNum) && newYearNum >= 1900 && newYearNum <= 2999);
   // a month without a year isn't allowed (folders are <Year>/<MM>)
   const monthOk = monthBlank || ((custom || parsedMonth !== undefined) && !yearBlank);
-  const newValid = !!aId && yearOk && monthOk;
-  const newError = !yearOk
-    ? "Year must be 1900–2999, or empty for Misc."
+  const periodError = !yearOk
+    ? t("Year must be 1900–2999, or empty for Misc.")
     : !monthBlank && parsedMonth === undefined && !custom
-      ? "Month: 1–12 or a name like “Mar”."
-      : !monthBlank && yearBlank
-        ? "A month needs a year — Misc holds no months."
+      ? t("Month: 1–12 or a name like “Mar”.")
+      : !monthOk
+        ? t("A month needs a year — Misc holds no months.")
         : "";
-  const newLabel = custom
-    ? [newYear.trim(), newMonth.trim()].filter(Boolean).join(" › ") || "Misc"
-    : destLabel(newYearNum, newMonthNum);
-  const confirmNew = () => {
-    if (!newValid || !aId) return;
-    const plat = platform?.name ?? newPlat ?? null;
-    // offer it from now on
-    if (newPlat) addPlatform(newPlat);
-    onPick({
-      newPeriod: {
-        artistId: aId,
-        platform: plat,
-        year: newYearNum,
-        month: newMonthNum,
-        custom: custom ? { year: newYear.trim() || null, month: newMonth.trim() || null } : undefined,
-      },
-    });
+
+  // the typed card: one that is there already is just used
+  const cardTyped = cardName.trim();
+  const sameCard = months.find(
+    (m) => isNamedCard(m) && m.year === newYearNum && m.label.toLowerCase() === cardTyped.toLowerCase(),
+  );
+  const cardOk = !!cardTyped && yearOk;
+
+  const newLabel =
+    form === "card"
+      ? cardTyped && `${newYearNum ?? t("Misc")} › ${cardTyped}`
+      : form === "period"
+        ? custom
+          ? [newYear.trim(), newMonth.trim()].filter(Boolean).join(" › ") || t("Misc")
+          : destLabel(newYearNum, newMonthNum)
+        : t("Misc");
+
+  // where it goes: a period that is there, or one that is made first
+  const base = { artistId: aId ?? "", platform: platform?.name ?? newPlat ?? null };
+  const periodId = mId ?? (form === "card" ? sameCard?.id : toMisc ? miscMonth?.id : undefined) ?? null;
+  const newPeriod: NewPeriod | null =
+    !aId || periodId
+      ? null
+      : form === "card"
+        ? cardOk
+          ? { ...base, year: newYearNum, month: null, card: cardTyped }
+          : null
+        : form === "period"
+          ? yearOk && monthOk
+            ? {
+                ...base,
+                year: newYearNum,
+                month: newMonthNum,
+                custom: custom ? { year: newYear.trim() || null, month: newMonth.trim() || null } : undefined,
+              }
+            : null
+          : toMisc
+            ? { ...base, year: null, month: null, custom: custom ? { year: null, month: null } : undefined }
+            : null;
+
+  // files: the new folder. A name that is there already is just that reward
+  const periodNew = mode === "images" && !month && !!form;
+  const destMonth = month ?? months.find((m) => m.id === periodId);
+  const destRewards = destMonth ? ownRewards(destMonth) : [];
+  const folderOpen = folder !== null || periodNew;
+  const folderTyped = (folder ?? "").trim();
+  const sameReward = folderTyped
+    ? destRewards.find((r) => r.title.trim().toLowerCase() === folderTyped.toLowerCase())
+    : undefined;
+  const folderIsSource = !!sameReward && isExcludedReward(sameReward.id);
+
+  // rewards mode: a reward -> merge, a month -> move next to it (not the source month),
+  // only a platform -> its Misc. images mode: a reward or a new folder.
+  const dest: MoveDest | null = rId
+    ? { rewardId: rId }
+    : mode === "images"
+      ? !folderTyped || folderIsSource
+        ? null
+        : sameReward
+          ? { rewardId: sameReward.id }
+          : periodId
+            ? { periodId, newFolder: folderTyped }
+            : newPeriod
+              ? { newPeriod, newFolder: folderTyped }
+              : null
+      : periodId
+        ? periodId !== excludeMonthId && !(toMisc && miscIsSource)
+          ? { periodId }
+          : null
+        : newPeriod
+          ? { newPeriod }
+          : null;
+  const confirm = () => {
+    if (!dest) return;
+    // offer a new platform from now on
+    if (dest.newPeriod && newPlat) addPlatform(newPlat);
+    onPick(dest);
   };
+  const onFormKey = (e: React.KeyboardEvent) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    confirm();
+  };
+  const openForm = (f: typeof form) => {
+    setForm(f);
+    setMId(null);
+    setRId(null);
+    if (custom) setNewYear("");
+  };
+  const closeForm = () => {
+    setForm(null);
+    setCardName("");
+  };
+
+  // Escape closes the open form, then the window (not the viewer or selection behind it)
+  const escRef = useRef(() => {});
+  escRef.current = () => {
+    if (platDraft !== null) setPlatDraft(null);
+    else if (folder !== null && !periodNew) setFolder(null);
+    else if (form) closeForm();
+    else onClose();
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      escRef.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   // take the typed platform, an existing one (any case) is just selected
   const platBlocked =
@@ -276,11 +392,11 @@ export function MovePicker({
     if (existing) {
       setNewPlat(null);
       setPId(existing.id);
-      setNewOpen(false);
+      setForm(null);
     } else {
       setNewPlat(name);
       setPId(null);
-      setNewOpen(true);
+      setForm("period");
     }
   };
   // suggestions: the platform list minus what the creator already has
@@ -304,7 +420,7 @@ export function MovePicker({
             </h2>
             <p className="text-xs text-zinc-400">
               {mode === "images"
-                ? t("Choose a destination reward inside MiColl.")
+                ? t("Choose a reward — or type a new folder.")
                 : t("Choose a destination month — or a reward to merge into.")}
             </p>
           </div>
@@ -324,7 +440,8 @@ export function MovePicker({
                   setPId(null);
                   setMId(null);
                   setRId(null);
-                  setNewOpen(false);
+                  closeForm();
+                  setFolder(null);
                   setNewPlat(null);
                   setPlatDraft(null);
                 }}
@@ -335,149 +452,95 @@ export function MovePicker({
           </PickerCol>
 
           {artist && (
-            <PickerCol label={t("Platform")}>
-              {artist.platforms.length === 0 && !newPlat && mode !== "rewards" ? (
-                <p className="px-2 py-2 text-xs text-zinc-500">{t("No platforms.")}</p>
-              ) : (
-                artist.platforms.map((p) => (
-                  <PickerRow
-                    key={p.id}
-                    active={p.id === pId}
-                    onClick={() => {
-                      setPId(p.id);
-                      setMId(null);
-                      setRId(null);
-                      setNewOpen(false);
-                      setNewPlat(null);
-                    }}
-                  >
-                    <span className="truncate">{p.name}</span>
-                  </PickerRow>
-                ))
-              )}
+            <PickerCol
+              label={t("Platform")}
+              footer={
+                platDraft === null ? (
+                  <NewRow label={t("New platform…")} onClick={() => setPlatDraft("")} />
+                ) : (
+                  <div className="space-y-1.5 px-1.5 py-1.5">
+                    <input
+                      autoFocus
+                      data-enter-local
+                      list="micoll-move-platforms"
+                      placeholder={t("New platform name")}
+                      value={platDraft}
+                      onChange={(e) => setPlatDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        // Enter here only adds the platform, it doesn't move yet
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          commitPlatform();
+                        } else if (e.key === "Escape") {
+                          e.stopPropagation();
+                          setPlatDraft(null);
+                        }
+                      }}
+                      className={cn(dlg.input, "h-8 px-2")}
+                    />
+                    <datalist id="micoll-move-platforms">
+                      {platSuggestions.map((o) => (
+                        <option key={o} value={o} />
+                      ))}
+                    </datalist>
+                    {platBlocked && <p className="px-0.5 text-xs text-amber-300">{t("“Misc” can’t be a platform.")}</p>}
+                    <div className="flex justify-end gap-1.5">
+                      <Button variant="ghost" size="sm" onClick={() => setPlatDraft(null)}>
+                        {t("Cancel")}
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={!platDraft.trim() || platBlocked}
+                        onClick={commitPlatform}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        {t("Add")}
+                      </Button>
+                    </div>
+                  </div>
+                )
+              }
+            >
+              {artist.platforms.map((p) => (
+                <PickerRow
+                  key={p.id}
+                  active={p.id === pId}
+                  onClick={() => {
+                    setPId(p.id);
+                    setMId(null);
+                    setRId(null);
+                    closeForm();
+                    setFolder(null);
+                    setNewPlat(null);
+                  }}
+                >
+                  <span className="truncate">{p.name}</span>
+                </PickerRow>
+              ))}
               {/* the new platform, shown where it will appear */}
               {newPlat && (
-                <PickerRow active onClick={() => setNewOpen(true)}>
+                <PickerRow active onClick={() => setForm("period")}>
                   <span className="truncate">{newPlat}</span>
                   <span className="shrink-0 text-[10px] text-zinc-400">{t("new")}</span>
                 </PickerRow>
-              )}
-              {/* new platform (only when moving rewards) */}
-              {mode === "rewards" && (
-                <div className={cn("mt-1 border-t pt-1", dlg.divider)}>
-                  {platDraft === null ? (
-                    <PickerRow active={false} onClick={() => setPlatDraft("")}>
-                      <Plus className={cn("h-3.5 w-3.5 shrink-0", dlg.accentText)} />
-                      <span className={cn("truncate", dlg.accentText)}>{t("New platform…")}</span>
-                    </PickerRow>
-                  ) : (
-                    <div className="space-y-1.5 px-1.5 py-1.5">
-                      <input
-                        autoFocus
-                        data-enter-local
-                        list="micoll-move-platforms"
-                        placeholder={t("New platform name")}
-                        value={platDraft}
-                        onChange={(e) => setPlatDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          // Enter here only adds the platform, it doesn't move yet
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            commitPlatform();
-                          } else if (e.key === "Escape") {
-                            e.stopPropagation();
-                            setPlatDraft(null);
-                          }
-                        }}
-                        className={cn(dlg.input, "h-8 px-2")}
-                      />
-                      <datalist id="micoll-move-platforms">
-                        {platSuggestions.map((o) => (
-                          <option key={o} value={o} />
-                        ))}
-                      </datalist>
-                      {platBlocked && <p className="px-0.5 text-xs text-amber-300">{t("“Misc” can’t be a platform.")}</p>}
-                      <div className="flex justify-end gap-1.5">
-                        <Button variant="ghost" size="sm" onClick={() => setPlatDraft(null)}>
-                          {t("Cancel")}
-                        </Button>
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          disabled={!platDraft.trim() || platBlocked}
-                          onClick={commitPlatform}
-                        >
-                          <Check className="h-3.5 w-3.5" />
-                          {t("Add")}
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
               )}
             </PickerCol>
           )}
 
           {(platform || newPlat) && (
-            <PickerCol label={t("Month")}>
-              {/* collab-only months can't be targets (no DB row) */}
-              {months.length === 0 && !newOpen && mode !== "rewards" ? (
-                <p className="px-2 py-2 text-xs text-zinc-500">{t("No months.")}</p>
-              ) : (
-                months.map((m) => (
-                  <PickerRow
-                    key={m.id}
-                    active={m.id === mId}
-                    onClick={() => {
-                      setMId(m.id);
-                      setRId(null);
-                    }}
-                  >
-                    <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                    <span className="truncate">
-                      {m.yearName && m.month != null ? `${m.yearName} › ${m.label}` : m.label}
-                    </span>
-                    {/* "2026" and "Misc" get a description so they look like destinations */}
-                    {monthHint(m) && (
-                      <span className="shrink-0 text-[10px] text-zinc-500">{monthHint(m)}</span>
-                    )}
-                  </PickerRow>
-                ))
-              )}
-              {/* move into a new period (new month, or "Misc" with an empty year) */}
-              {mode === "rewards" && (
-                <div className={cn(months.length > 0 && "mt-1 border-t pt-1", dlg.divider)}>
-                  {!newOpen ? (
-                    <PickerRow
-                      active={false}
-                      onClick={() => {
-                        setNewOpen(true);
-                        if (custom) setNewYear("");
-                        setMId(null);
-                        setRId(null);
-                      }}
-                    >
-                      <Plus className={cn("h-3.5 w-3.5 shrink-0", dlg.accentText)} />
-                      <span className={cn("truncate", dlg.accentText)}>{t("New year / month…")}</span>
-                    </PickerRow>
-                  ) : null}
-                  {/* no Misc yet: one click picks it, the move makes the folder */}
-                  {!newOpen && !miscMonth && (
-                    <PickerRow
-                      active={toMisc}
-                      onClick={() => {
-                        setMId(null);
-                        setRId(null);
-                      }}
-                    >
-                      <Plus className={cn("h-3.5 w-3.5 shrink-0", dlg.accentText)} />
-                      <span className={cn("truncate", dlg.accentText)}>{t("Misc folder")}</span>
-                      <span className="shrink-0 text-[10px] text-zinc-500">{t("no date")}</span>
-                    </PickerRow>
+            <PickerCol
+              wide
+              label={t("Month")}
+              footer={
+                <>
+                  {form !== "period" && (
+                    <NewRow label={t("New year / month…")} onClick={() => openForm("period")} />
                   )}
-                  {!newOpen ? null : (
-                    <div className="space-y-1.5 px-1.5 py-1.5">
+                  {form === "period" && (
+                    <div className="space-y-1.5 px-1.5 py-1.5" onKeyDown={custom ? undefined : onFormKey}>
+                      <FormHead label={t("New year / month")} onClose={closeForm} />
                       {custom ? (
                         <>
                           <NameCombo
@@ -488,7 +551,7 @@ export function MovePicker({
                             onCommit={setNewYear}
                             suggestions={customYearNames(months)}
                             placeholder={t("Year name — leave blank for Misc")}
-                            onEnter={() => newValid && confirmNew()}
+                            onEnter={confirm}
                             className={cn(dlg.input, "h-8 px-2")}
                           />
                           <NameCombo
@@ -498,7 +561,7 @@ export function MovePicker({
                             onCommit={setNewMonth}
                             suggestions={customMonthNames(months, newYear)}
                             placeholder={t("Month name — optional")}
-                            onEnter={() => newValid && confirmNew()}
+                            onEnter={confirm}
                             className={cn(dlg.input, "h-8 px-2")}
                           />
                         </>
@@ -510,68 +573,150 @@ export function MovePicker({
                             placeholder={t("Year — empty for Misc")}
                             value={newYear}
                             onChange={(e) => setNewYear(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" && newValid) confirmNew();
-                            }}
                             className={cn(dlg.input, "h-8 px-2")}
                           />
                           <input
                             placeholder={t("Month — 1–12 or “Mar”")}
                             value={newMonth}
                             onChange={(e) => setNewMonth(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" && newValid) confirmNew();
-                            }}
                             className={cn(dlg.input, "h-8 px-2")}
                           />
                         </>
                       )}
-                      {/* preview of the folder name (empty year -> Misc, empty month -> the
-                          year itself) */}
-                      <p className={cn("truncate text-[11px]", newValid ? "text-zinc-500" : "text-amber-300")}>
-                        {newValid
-                          ? newPlat
-                            ? tf("Creates “{platform} › {period}”", {
-                                platform: newPlat,
-                                period: newLabel,
-                              })
-                            : tf("Creates “{period}”", { period: newLabel })
-                          : newError}
+                      {/* what gets made (empty year -> Misc, empty month -> the year itself) */}
+                      <p className={cn("text-[11px]", periodError ? "text-amber-300" : "truncate text-zinc-500")}>
+                        {periodError ||
+                          (newPlat
+                            ? tf("Creates “{platform} › {period}”", { platform: newPlat, period: newLabel })
+                            : tf("Creates “{period}”", { period: newLabel }))}
                       </p>
-                      <div className="flex justify-end gap-1.5">
-                        <Button variant="ghost" size="sm" onClick={() => setNewOpen(false)}>
-                          {t("Cancel")}
-                        </Button>
-                        <Button variant="primary" size="sm" disabled={!newValid} onClick={confirmNew}>
-                          <Check className="h-3.5 w-3.5" />
-                          {t("Move here")}
-                        </Button>
-                      </div>
                     </div>
                   )}
-                </div>
-              )}
+                  {cardsHere && form !== "card" && (
+                    <NewRow label={t("New card…")} onClick={() => openForm("card")} />
+                  )}
+                  {form === "card" && (
+                    <div className="space-y-1.5 px-1.5 py-1.5" onKeyDown={onFormKey}>
+                      <FormHead label={t("New card")} onClose={closeForm} />
+                      <input
+                        autoFocus
+                        placeholder={t("Card name")}
+                        value={cardName}
+                        onChange={(e) => setCardName([...e.target.value].slice(0, NAMED_CARD_MAX).join(""))}
+                        className={cn(dlg.input, "h-8 px-2")}
+                      />
+                      <input
+                        inputMode="numeric"
+                        placeholder={t("Year — empty for Misc")}
+                        value={newYear}
+                        onChange={(e) => setNewYear(e.target.value)}
+                        className={cn(dlg.input, "h-8 px-2")}
+                      />
+                      {(!yearOk || cardTyped) && (
+                        <p className={cn("text-[11px]", yearOk ? "truncate text-zinc-500" : "text-amber-300")}>
+                          {!yearOk
+                            ? periodError
+                            : sameCard
+                              ? tf("“{name}” is already there.", { name: sameCard.label })
+                              : tf("Creates “{period}”", { period: newLabel })}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {/* no Misc yet: one click picks it, the move makes the folder */}
+                  {!miscMonth && (
+                    <NewRow
+                      label={t("Misc folder")}
+                      hint={t("no date")}
+                      active={toMisc}
+                      onClick={() => openForm("misc")}
+                    />
+                  )}
+                </>
+              }
+            >
+              {/* collab-only months can't be targets (no DB row) */}
+              {months.map((m) => (
+                <PickerRow
+                  key={m.id}
+                  active={m.id === mId}
+                  onClick={() => {
+                    setMId(m.id);
+                    setRId(null);
+                    closeForm();
+                  }}
+                >
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                  <span className="truncate">
+                    {m.yearName && m.month != null ? `${m.yearName} › ${m.label}` : m.label}
+                  </span>
+                  {monthHint(m) && (
+                    <span className="shrink-0 text-[10px] text-zinc-500">{t(monthHint(m))}</span>
+                  )}
+                </PickerRow>
+              ))}
             </PickerCol>
           )}
 
-          {month && (
-            <PickerCol label={mode === "images" ? "Reward" : "Reward (merge)"}>
+          {(month || periodNew) && (
+            <PickerCol
+              label={mode === "images" ? t("Reward") : t("Reward (merge)")}
+              // files can go into a folder that isn't there yet
+              footer={
+                mode !== "images" ? undefined : !folderOpen ? (
+                    <NewRow
+                      label={t("New folder…")}
+                      onClick={() => {
+                        setFolder("");
+                        setRId(null);
+                      }}
+                    />
+                  ) : (
+                    <div className="space-y-1.5 px-1.5 py-1.5" onKeyDown={onFormKey}>
+                      {periodNew ? (
+                        <p className="px-0.5 text-xs font-medium text-zinc-300">{t("New folder")}</p>
+                      ) : (
+                        <FormHead label={t("New folder")} onClose={() => setFolder(null)} />
+                      )}
+                      <input
+                        // a typed year/card has the focus first, Misc has nothing to type
+                        autoFocus={!periodNew || form === "misc"}
+                        placeholder={t("Folder name")}
+                        value={folder ?? ""}
+                        onChange={(e) => {
+                          setFolder(e.target.value);
+                          setRId(null);
+                        }}
+                        className={cn(dlg.input, "h-8 px-2")}
+                      />
+                      {sameReward && (
+                        <p className={cn("text-[11px]", folderIsSource ? "text-amber-300" : "text-zinc-500")}>
+                          {folderIsSource
+                            ? t("The files are already in there.")
+                            : tf("“{name}” is already there — the files go into it.", { name: sameReward.title })}
+                        </p>
+                      )}
+                    </div>
+                  )
+              }
+            >
               {/* no borrowed collabs (would write into another creator's folder) */}
-              {monthRewards.length === 0 ? (
-                <p className="px-2 py-2 text-xs text-zinc-500">{t("No rewards.")}</p>
-              ) : (
-                monthRewards.map((r) => (
-                  <PickerRow
-                    key={r.id}
-                    active={r.id === rId}
-                    disabled={isExcludedReward(r.id)}
-                    onClick={() => setRId(r.id === rId ? null : r.id)}
-                  >
-                    <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                    <span className="truncate">{r.title}</span>
-                  </PickerRow>
-                ))
-              )}
+              {destRewards.length === 0
+                ? !periodNew && <p className="px-2 py-2 text-xs text-zinc-500">{t("No rewards.")}</p>
+                : destRewards.map((r) => (
+                    <PickerRow
+                      key={r.id}
+                      active={r.id === rId}
+                      disabled={isExcludedReward(r.id)}
+                      onClick={() => {
+                        setRId(r.id === rId ? null : r.id);
+                        setFolder(null);
+                      }}
+                    >
+                      <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                      <span className="truncate">{r.title}</span>
+                    </PickerRow>
+                  ))}
             </PickerCol>
           )}
         </div>
@@ -580,14 +725,16 @@ export function MovePicker({
           <span className="truncate text-xs text-zinc-500">
             {artist?.name}
             {platform ? ` › ${platform.name}` : newPlat ? ` › ${newPlat}` : ""}
-            {month ? ` › ${month.label}` : toMisc ? ` › ${miscMonth?.label ?? "Misc"}` : ""}
-            {rId ? ` › ${month?.rewards.find((r) => r.id === rId)?.title ?? ""}` : ""}
+            {month ? ` › ${month.label}` : form || toMisc ? newLabel && ` › ${newLabel}` : ""}
+            {rId
+              ? ` › ${destRewards.find((r) => r.id === rId)?.title ?? ""}`
+              : folderTyped && ` › ${sameReward?.title ?? folderTyped}`}
           </span>
           <div className="flex gap-2">
             <Button variant="ghost" onClick={onClose}>
               {t("Cancel")}
             </Button>
-            <Button variant="primary" disabled={!canMove} onClick={confirm}>
+            <Button variant="primary" disabled={!dest} onClick={confirm}>
               <FolderInput className="h-4 w-4" />
               {mode === "rewards" && rId ? t("Merge here") : t("Move here")}
             </Button>

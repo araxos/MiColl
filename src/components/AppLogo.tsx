@@ -42,7 +42,7 @@ export function AppLogo() {
       ) : (
         <span className="relative inline-flex h-8 w-8 items-center justify-center">
           {accent === "sakura" ? (
-            // the theme icon morphs into a blossom
+            // the glass M that breaks up into petals now and then
             <SakuraMark className="absolute inset-0 h-8 w-8" />
           ) : accent === "cyberpunk" ? (
             // the app icon with animations off, else the colour-glitching mark. The SFW

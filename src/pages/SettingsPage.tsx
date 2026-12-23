@@ -527,7 +527,7 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
                   : key === "corruptruby"
                     ? "Creator cards with a template write their name in Playfair Display. Off puts them back in the theme's normal font."
                   : key === "sakura"
-                    ? "Creator cards with a template write their name in Kaisei Decol. Off puts them back in the theme's normal font — and brings the verified check back."
+                    ? "Creator cards write their name in MiColl Petal. Off puts them back in the theme's normal font — and brings the verified check back."
                     : "Creator cards with a template write their name in MiColl Cut. Off puts them back in the theme's normal font — and brings the verified check back.",
               info: true,
             },

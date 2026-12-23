@@ -188,7 +188,7 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
             "shrink-0 transition-opacity hover:opacity-80",
             // the same spot with and without the bar
             !sidebar && "ml-1",
-            accent === "corruptruby" ? "ruby-title" : "text-base font-semibold text-zinc-100",
+            accent === "corruptruby" ? "ruby-title" : "sak-title text-base font-semibold text-zinc-100",
           )}
         >
           {onWallpapers
@@ -212,7 +212,7 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
             {/* breadcrumb as flex row so the leftover space is a drag region */}
             <div
               {...(customChrome && tauri ? { "data-tauri-drag-region": true } : {})}
-              className="flex min-w-0 flex-1 items-center"
+              className="sak-title flex min-w-0 flex-1 items-center"
             >
               {titleSlot}
             </div>

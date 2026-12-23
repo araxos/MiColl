@@ -1,8 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Search, Tags, X } from "lucide-react";
+import { Merge, Pencil, Search, Tags, Trash2, X } from "lucide-react";
 import { Layout } from "@/components/Layout";
 import { RewardGrid } from "@/components/RewardGrid";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { TagEditDialog, type TagInfo } from "@/components/TagEditDialog";
+import { getRewardTags, replaceRewardTag } from "@/api/library";
+import { useActions } from "@/actions";
 import { useData } from "@/store";
 import { useDialogTheme } from "@/lib/dialogTheme";
 import { isPremium, useAccent } from "@/lib/theme";
@@ -17,7 +21,8 @@ import { ownRewards, type Artist, type Reward } from "@/types";
 /**
  * Tags: every reward with the picked tags, from all creators, grouped by creator. More
  * than one tag = rewards with all of them. The picked tags live in the URL
- * (/tags?tag=Bunny&tag=Halloween), so a chip on a card can link here.
+ * (/tags?tag=Bunny&tag=Halloween), so a chip on a card can link here. Right-click a tag to
+ * rename it, merge it into another one or delete it, on every reward at once.
  */
 
 const low = (s: string) => s.toLowerCase();
@@ -31,7 +36,8 @@ export function TagsPage({ onLock }: { onLock?: () => void }) {
   const t = useT();
   const tf = useTf();
   const tp = useTp();
-  const { artists } = useData();
+  const { artists, refresh } = useData();
+  const { openMenu, showToast } = useActions();
   const navigate = useNavigate();
   const dlg = useDialogTheme();
   const sfw = useSfwMode();
@@ -106,6 +112,66 @@ export function TagsPage({ onLock }: { onLock?: () => void }) {
     return base.filter((x) => !picked.some((p) => low(p) === low(x.tag)) && (!f || low(x.tag).includes(f)));
   }, [picked, results, allTags, filter]);
 
+  // rename / merge / delete a tag everywhere. The dialogs count the whole library: the
+  // change also hits creators that aren't shown right now
+  const [edit, setEdit] = useState<{ mode: "rename" | "merge" | "delete"; tag: string; count: number } | null>(null);
+  const [library, setLibrary] = useState<TagInfo[]>([]);
+  const [busy, setBusy] = useState(false);
+  const openEdit = async (mode: "rename" | "merge" | "delete", tag: string) => {
+    const all = await getRewardTags().catch(() => allTags);
+    setLibrary(all);
+    setEdit({ mode, tag, count: all.find((x) => low(x.tag) === low(tag))?.count ?? 0 });
+  };
+  // the last rename of a picked tag: undone (Ctrl+Z), the page goes back to the old name
+  const renamed = useRef<{ from: string; to: string } | null>(null);
+  const changeTag = async (tag: string, to: string | null) => {
+    setBusy(true);
+    try {
+      await replaceRewardTag(tag, to);
+      if (picked.some((p) => low(p) === low(tag))) {
+        renamed.current = to ? { from: tag, to } : null;
+        // merged into one that's picked as well: only once
+        pick([
+          ...new Map(
+            picked.flatMap((p) => (low(p) !== low(tag) ? [p] : to ? [to] : [])).map((p) => [low(p), p]),
+          ).values(),
+        ]);
+      }
+      await refresh();
+      showToast({
+        tone: "success",
+        title: to ? tf("“{tag}” is now “{to}”", { tag, to }) : tf("Tag “{tag}” deleted", { tag }),
+      });
+      setEdit(null);
+    } catch (e) {
+      showToast({ tone: "error", title: t("Couldn’t change that"), detail: `${e}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    const last = renamed.current;
+    if (busy || !last) return;
+    const exists = (x: string) => allTags.some((a) => low(a.tag) === low(x));
+    if (picked.some((p) => low(p) === low(last.to)) && !exists(last.to) && exists(last.from)) {
+      renamed.current = null;
+      pick(picked.map((p) => (low(p) === low(last.to) ? last.from : p)));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allTags, picked, busy]);
+
+  const tagMenu = (e: React.MouseEvent, tag: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openMenu(e, [
+      { label: t("Rename…"), icon: <Pencil className="h-4 w-4" />, onClick: () => void openEdit("rename", tag) },
+      ...(allTags.length > 1
+        ? [{ label: t("Merge into…"), icon: <Merge className="h-4 w-4" />, onClick: () => void openEdit("merge", tag) }]
+        : []),
+      { label: t("Delete tag"), icon: <Trash2 className="h-4 w-4" />, danger: true, onClick: () => void openEdit("delete", tag) },
+    ]);
+  };
+
   const summary = picked.length
     ? tp("{what} from {n} creators", groups.length, { what: tp("{n} rewards", results.length) })
     : tp("{n} tags", allTags.length);
@@ -134,6 +200,7 @@ export function TagsPage({ onLock }: { onLock?: () => void }) {
                 {picked.map((tag) => (
                   <span
                     key={low(tag)}
+                    onContextMenu={(e) => tagMenu(e, tag)}
                     className={cn("inline-flex items-center gap-1 py-1 pl-2.5 pr-1 text-sm", dlg.controlOn)}
                   >
                     {tag}
@@ -179,6 +246,7 @@ export function TagsPage({ onLock }: { onLock?: () => void }) {
                     <button
                       key={low(x.tag)}
                       type="button"
+                      onContextMenu={(e) => tagMenu(e, x.tag)}
                       onClick={() => {
                         pick([...picked, x.tag]);
                         setFilter("");
@@ -195,6 +263,9 @@ export function TagsPage({ onLock }: { onLock?: () => void }) {
                   {filter.trim() ? t("No tag matches.") : t("These rewards have no other tags.")}
                 </p>
               )}
+              {!picked.length && (
+                <p className="mt-3 text-xs text-zinc-300">{t("Right-click a tag to rename, merge or delete it.")}</p>
+              )}
             </div>
 
             {picked.length > 0 && groups.length === 0 && (
@@ -206,6 +277,32 @@ export function TagsPage({ onLock }: { onLock?: () => void }) {
           </>
         )}
       </div>
+      {edit && edit.mode !== "delete" && (
+        <TagEditDialog
+          mode={edit.mode}
+          tag={edit.tag}
+          count={edit.count}
+          library={library}
+          offered={allTags}
+          busy={busy}
+          onSave={(to) => void changeTag(edit.tag, to)}
+          onCancel={() => setEdit(null)}
+        />
+      )}
+      {edit?.mode === "delete" && (
+        <ConfirmDialog
+          title={tf("Delete “{tag}”?", { tag: edit.tag })}
+          body={
+            <>
+              {tp("{n} rewards", edit.count)}: {t("The tag comes off everywhere. The rewards and their files stay, and Ctrl+Z brings the tag back.")}
+            </>
+          }
+          confirmLabel={t("Delete tag")}
+          busy={busy}
+          onConfirm={() => void changeTag(edit.tag, null)}
+          onCancel={() => setEdit(null)}
+        />
+      )}
     </Layout>
   );
 }

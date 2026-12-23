@@ -2543,6 +2543,49 @@ pub fn change_rewards_tags(conn: &Connection, ids: &[i64], add: &[String], remov
     Ok(n)
 }
 
+/// The rewards carrying this tag (case ignored).
+pub fn rewards_with_tag(conn: &Connection, tag: &str) -> rusqlite::Result<Vec<i64>> {
+    let want = tag.to_lowercase();
+    let mut stmt = conn.prepare("SELECT id, tags FROM rewards WHERE tags IS NOT NULL ORDER BY id")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, raw) = row?;
+        if tags_from_json(raw).iter().any(|t| t.to_lowercase() == want) {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
+/// Rename a tag on these rewards, or take it off them (to = None). A new name that's
+/// already a tag merges the two, in that tag's spelling, and a reward with both keeps
+/// one. Changing only the case ("bunny" to "Bunny") works too. Returns how many changed.
+pub fn replace_tag(conn: &Connection, ids: &[i64], tag: &str, to: Option<&str>) -> rusqlite::Result<u32> {
+    let old = tag.to_lowercase();
+    let to = match to.and_then(clean_tag) {
+        Some(new) if new.to_lowercase() != old => {
+            Some(known_tag_spellings(conn)?.remove(&new.to_lowercase()).unwrap_or(new))
+        }
+        same => same,
+    };
+    let tx = conn.unchecked_transaction()?;
+    let mut n = 0u32;
+    for id in ids {
+        let Some(tags) = read_reward_tags(&tx, *id)? else { continue };
+        let mut out: Vec<String> = Vec::new();
+        for t in tags {
+            let t = if t.to_lowercase() == old { to.clone() } else { Some(t) };
+            if let Some(t) = t.filter(|t| !out.iter().any(|o| o.to_lowercase() == t.to_lowercase())) {
+                out.push(t);
+            }
+        }
+        n += write_reward_tags(&tx, *id, &out)? as u32;
+    }
+    tx.commit()?;
+    Ok(n)
+}
+
 /// Set a month card's notes. Blank clears them.
 pub fn set_period_notes(conn: &Connection, id: i64, notes: Option<&str>) -> rusqlite::Result<()> {
     let notes = notes.map(str::trim).filter(|n| !n.is_empty());
@@ -3042,12 +3085,28 @@ pub fn set_reward_content(
           WHERE id = ?1",
         params![reward_id, folder_path, images.len() as i64, cover],
     )?;
-    conn.execute("DELETE FROM images WHERE reward_id = ?1", params![reward_id])?;
-    let mut stmt = conn.prepare(
+    // a file that stays keeps its id: an open viewer still has the old ones, and SQLite
+    // gives a free id out again, so it could mean another file then
+    let old: Vec<(i64, String)> = conn
+        .prepare("SELECT id, file_path FROM images WHERE reward_id = ?1")?
+        .query_map(params![reward_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut by_path: std::collections::HashMap<&str, i64> = old.iter().map(|(id, p)| (p.as_str(), *id)).collect();
+    let ids: Vec<Option<i64>> = images.iter().map(|(abs, _)| by_path.remove(abs.as_str())).collect();
+    let kept: std::collections::HashSet<i64> = ids.iter().flatten().copied().collect();
+    let mut gone = conn.prepare("DELETE FROM images WHERE id = ?1")?;
+    for (id, _) in old.iter().filter(|(id, _)| !kept.contains(id)) {
+        gone.execute(params![id])?;
+    }
+    let mut stay = conn.prepare("UPDATE images SET rel_name = ?2, sort = ?3 WHERE id = ?1")?;
+    let mut add = conn.prepare(
         "INSERT INTO images(reward_id, file_path, rel_name, sort) VALUES(?1, ?2, ?3, ?4)",
     )?;
-    for (i, (abs, rel)) in images.iter().enumerate() {
-        stmt.execute(params![reward_id, abs, rel, i as i64])?;
+    for (i, ((abs, rel), id)) in images.iter().zip(ids).enumerate() {
+        match id {
+            Some(id) => stay.execute(params![id, rel, i as i64])?,
+            None => add.execute(params![reward_id, abs, rel, i as i64])?,
+        };
     }
     Ok(())
 }
@@ -4517,6 +4576,33 @@ mod tests {
         read_reward_tags(conn, id).unwrap().unwrap()
     }
 
+    /// Moving a file out re-indexes its reward: the viewer that is still open asks for the
+    /// next file by the id it knows.
+    #[test]
+    fn a_file_that_stays_keeps_its_id() {
+        let conn = tag_fixture();
+        let img = |n: &str| (format!("C:/Nora/m/One/{n}"), n.to_string());
+        let rows = || -> Vec<(i64, String)> {
+            let mut st = conn.prepare("SELECT id, rel_name FROM images WHERE reward_id = 1 ORDER BY sort").unwrap();
+            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+            v
+        };
+        let set = |v: &[&str]| {
+            let images: Vec<_> = v.iter().map(|n| img(n)).collect();
+            set_reward_content(&conn, 1, "C:/Nora/m/One", None, &images).unwrap();
+        };
+        set(&["a", "b", "c"]);
+        let before = rows();
+        // "a" moved away, "d" is new and sorts in between
+        set(&["b", "d", "c"]);
+        let after = rows();
+        assert_eq!(after.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), ["b", "d", "c"]);
+        assert_eq!((after[0].0, after[2].0), (before[1].0, before[2].0));
+        assert!(!before[1..].iter().any(|r| r.0 == after[1].0));
+        set(&[]);
+        assert!(rows().is_empty());
+    }
+
     #[test]
     fn tags_are_cleaned_and_never_doubled() {
         assert_eq!(clean_tag("  Bunny   Girl ").as_deref(), Some("Bunny Girl"));
@@ -4557,6 +4643,37 @@ mod tests {
         assert!(tags_of(&conn, 3).is_empty());
         // an id that isn't there is skipped
         assert_eq!(change_rewards_tags(&conn, &[99], &tags(&["x"]), &[]).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_tag_is_renamed_merged_and_removed_everywhere() {
+        let conn = tag_fixture();
+        let tags = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        set_rewards_tags(&conn, &[1], &tags(&["Maid", "Bunny", "2B"])).unwrap();
+        set_rewards_tags(&conn, &[2], &tags(&["Bunny Girl", "Bunny"])).unwrap();
+        set_rewards_tags(&conn, &[3], &tags(&["Maid"])).unwrap();
+        let all = |tag: &str, to: Option<&str>| {
+            let ids = rewards_with_tag(&conn, tag).unwrap();
+            replace_tag(&conn, &ids, tag, to).unwrap()
+        };
+        // only the whole tag counts, not one that contains it
+        assert_eq!(rewards_with_tag(&conn, "bunny").unwrap(), [1, 2]);
+        // only the case changes
+        assert_eq!(all("Maid", Some("MAID")), 2);
+        assert_eq!(tags_of(&conn, 1), ["MAID", "Bunny", "2B"]);
+        // a free name: it stays in its place
+        assert_eq!(all("maid", Some("  French  Maid ")), 2);
+        assert_eq!(tags_of(&conn, 1), ["French Maid", "Bunny", "2B"]);
+        // merged: the other tag's spelling, a reward with both keeps one
+        assert_eq!(all("Bunny", Some("bunny girl")), 2);
+        assert_eq!(tags_of(&conn, 1), ["French Maid", "Bunny Girl", "2B"]);
+        assert_eq!(tags_of(&conn, 2), ["Bunny Girl"]);
+        // gone everywhere, the last tag leaves the column NULL
+        assert_eq!(all("french maid", None), 2);
+        let raw: Option<String> = conn.query_row("SELECT tags FROM rewards WHERE id = 3", [], |r| r.get(0)).unwrap();
+        assert_eq!(raw, None);
+        assert_eq!(tags_of(&conn, 1), ["Bunny Girl", "2B"]);
+        assert_eq!(all("nobody has this", None), 0);
     }
 
     #[test]

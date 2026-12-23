@@ -31,11 +31,21 @@
 [data-accent="cyberpunk"] .cc-template-type {
   font-family: "MiColl Cut", var(--font-sans);
 }
-/* Kaisei Decol - sakura's display font for template creator cards (an elegant serif
-   with a soft, flowery swing; loaded in boot.tsx, latin bold only). */
-[data-accent="sakura"] .cc-template-type {
-  font-family: "Kaisei Decol", var(--font-sans);
-  font-weight: 700;
+/* MiColl Petal - sakura's own title font, strokes that swell like a petal (drawn in
+   scripts/make-sakura-font.py). For titles and creator names, small text stays Zen Maru
+   Gothic. It's slim, so it's set a bit bigger. */
+@font-face {
+  font-family: "MiColl Petal";
+  /* ?v= forces a reload after the font was rebuilt, bump it with every change */
+  src: url("./assets/fonts/MiCollPetal.woff2?v=1") format("woff2");
+  /* one weight for all, so the browser never fakes a bold */
+  font-weight: 100 900;
+  size-adjust: 112%;
+  font-display: swap;
+}
+[data-accent="sakura"] :is(h1, h2:not(.text-sm), .settings-title, .sak-title),
+[data-accent="sakura"]:not([data-template-font="off"]) .sak-name {
+  font-family: "MiColl Petal", var(--font-sans);
   letter-spacing: 0.01em;
 }
 /* Both display fonts off (right-click the Iridescent or Cyberpunk swatch).
@@ -2556,7 +2566,7 @@ html[data-classic-luxe="1"] .side-rail {
 /* Wallpaper Hub on sakura (SakuraOverview): an unrolled hand scroll, hanging scrolls */
 .sak-hub-type,
 .sak-hub-name {
-  font-family: "Kaisei Decol", var(--font-sans);
+  font-family: "MiColl Petal", var(--font-sans);
   font-weight: 700;
 }
 .sak-hub-plate {
@@ -6823,35 +6833,6 @@ img {
   background: linear-gradient(135deg, #f472b6, #c98cff);
   box-shadow: 0 0 6px rgba(255, 140, 215, 0.8), inset 0 0 0 1px rgba(255, 255, 255, 0.5);
 }
-/* Sakura header logo: the icon turns into a blossom and back (SakuraMark.tsx picks
-   the timing). Both are stacked and cross-faded by a class, so it's never blank.
-   They leave and arrive with opposite rotations. */
-/* staggered: the leaving one goes first, the arriving one waits
-   (both half visible at once looked broken) */
-[data-accent="sakura"] .sak-mark {
-  transition:
-    opacity 0.5s ease,
-    transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
-  transition-delay: 0.42s;
-}
-[data-accent="sakura"] .sak-mark--off {
-  opacity: 0;
-  transform: rotate(90deg) scale(0.5);
-  transition-delay: 0s;
-}
-[data-accent="sakura"] .sak-mark--off-bloom {
-  transform: rotate(-90deg) scale(0.5);
-}
-[data-accent="sakura"] .sak-mark-bloom {
-  color: #f9a8d4;
-  filter: drop-shadow(0 0 4px rgba(244, 114, 182, 0.7));
-}
-@media (prefers-reduced-motion: reduce) {
-  [data-accent="sakura"] .sak-mark {
-    transition: none !important;
-  }
-}
-
 /* ---- Dashboard home plate + brand mark + menus ----------------------- */
 .iri-home-plate {
   background: linear-gradient(135deg, #c4b5fd, #f5c2ff 35%, #a7f3d0 65%, #bae6fd);

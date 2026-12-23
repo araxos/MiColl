@@ -16,7 +16,7 @@ import "@fontsource/orbitron/700.css";
 import "@fontsource/zen-maru-gothic/latin-400.css";
 import "@fontsource/zen-maru-gothic/latin-500.css";
 import "@fontsource/zen-maru-gothic/latin-700.css";
-// Kaisei Decol: sakura's display font for template creator cards (latin, bold only)
+// Kaisei Decol: small Japanese details on sakura (latin, bold only)
 import "@fontsource/kaisei-decol/latin-700.css";
 // Pyre: Sora for the app, Playfair Display for its glowing titles
 import "@fontsource/sora/latin-400.css";

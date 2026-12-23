@@ -16,6 +16,7 @@ import { SharePhoneModal } from "@/components/SharePhoneModal";
 import { ShareSheet, type ShareRequest } from "@/components/ShareSheet";
 import { MegaUploadModal } from "@/components/MegaUploadModal";
 import { MovePicker, NewFolderDialog } from "@/components/MovePicker";
+import { makePeriod, type NewPeriod } from "@/lib/moveDest";
 import { MergeChoiceDialog } from "@/components/MergeChoiceDialog";
 import { SdNoticeDialog } from "@/components/SdNoticeDialog";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -24,7 +25,7 @@ import { BulkVersionsDialog } from "@/components/BulkVersionsDialog";
 import { useData } from "@/store";
 import { useActions } from "@/actions";
 import { useSlideshowMenu } from "@/components/AddToSlideshow";
-import { KEEP_FOLDERS_KEY, folderPathOf, setRewardCover, exportFiles, createReward, createMissingReward, importWishCover, ensurePeriod, ensureCustomPeriod, moveRewards, mergeRewards, setWallpaperSlideshow, getSetting, setSetting, sdAvailable, sdMark, sdBackupDrop, setRewardCollabs, setRewardsExtra, setRewardsPartial, setRewardsTier, setRewardsAccess, setRewardNotes, setRewardsCardNote, CARD_NOTE_MAX, changeRewardsTags, rewardVersionCount, deleteRewardVersions, bulkVersionsPlan, bulkVersionsAdd, type BulkVersionPlan, type MoveProgress, type SdMode } from "@/api/library";
+import { KEEP_FOLDERS_KEY, folderPathOf, setRewardCover, exportFiles, createReward, createMissingReward, importWishCover, moveRewards, mergeRewards, setWallpaperSlideshow, getSetting, setSetting, sdAvailable, sdMark, sdBackupDrop, setRewardCollabs, setRewardsExtra, setRewardsPartial, setRewardsTier, setRewardsAccess, setRewardNotes, setRewardsCardNote, CARD_NOTE_MAX, changeRewardsTags, rewardVersionCount, deleteRewardVersions, bulkVersionsPlan, bulkVersionsAdd, type BulkVersionPlan, type MoveProgress, type SdMode } from "@/api/library";
 import { isTauri } from "@/lib/tauri";
 import { useCardSize } from "@/lib/useCardSize";
 import { useDragOut } from "@/lib/dragOut";
@@ -304,23 +305,14 @@ export function RewardGrid({
     }
   };
 
-  /** Create a new year/month, then move the rewards into it. */
+  /** Create a new year/month or card, then move the rewards into it. */
   const doMoveToNewPeriod = async (
-    np: {
-      artistId: string;
-      platform: string | null;
-      year: number | null;
-      month: number | null;
-      custom?: { year: string | null; month: string | null };
-    },
+    np: NewPeriod,
     ids: string[],
   ) => {
     if (!ids.length) return;
     try {
-      const periodId = np.custom
-        ? await ensureCustomPeriod(np.artistId, np.platform, np.custom.year, np.custom.month)
-        : await ensurePeriod(np.artistId, np.platform, np.year, np.month);
-      const n = await moveWithProgress(ids, String(periodId));
+      const n = await moveWithProgress(ids, await makePeriod(np));
       exitSelect();
       showToast({ tone: "success", title: tf("Moved {what}", { what: tp("{n} rewards", n) }) });
     } catch (e) {

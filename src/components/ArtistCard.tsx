@@ -1381,6 +1381,8 @@ function ArtistCardBase({
               "min-w-0 truncate font-semibold leading-tight text-white",
               // template cards use the display font on the name only
               hasTemplate && "cc-template-type",
+              // sakura: every name in its title font (index.css)
+              sak && "sak-name",
               // framed cards color the name like the border (yellow/cyan)
               cyberFrame &&
                 (hasTemplate

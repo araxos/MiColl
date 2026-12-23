@@ -106,6 +106,7 @@ import { SharePhoneModal } from "@/components/SharePhoneModal";
 import { ShareSheet, type ShareRequest } from "@/components/ShareSheet";
 import { MegaUploadModal } from "@/components/MegaUploadModal";
 import { MovePicker } from "@/components/MovePicker";
+import { destReward, type MoveDest } from "@/lib/moveDest";
 import { CoverCropModal } from "@/components/CoverCropModal";
 import {
   sortViewerItemsGrouped,
@@ -742,10 +743,10 @@ export function ImageViewer({
   const selAnchor = useRef<number | null>(null);
 
   /**
-   * Move the images into a reward. The viewer stays open: the moved ones leave it and it
+   * Move the images into a reward (or a new folder, made here). The viewer stays open: the moved ones leave it and it
    * shows the next one (the one before at the end), like after a delete.
    */
-  const doMoveImages = async (rewardId: string) => {
+  const doMoveImages = async (dest: MoveDest) => {
     const ids = moveImgs ?? [];
     setMoveImgs(null);
     if (!ids.length) return;
@@ -753,6 +754,8 @@ export function ImageViewer({
     const snapshot = items;
     const cur = current;
     try {
+      const rewardId = await destReward(dest);
+      if (!rewardId) return;
       const n = await moveImages(ids, rewardId);
       showToast({ tone: "success", title: tf("Moved {what}", { what: tp("{n} files", n) }) });
       // not all of them went: which ones is unknown here, so it's closed as before
@@ -2951,7 +2954,7 @@ export function ImageViewer({
             fromArtistId={coverTargets?.artistId}
             excludeMonthId={coverTargets?.periodId}
             excludeRewardId={coverTargets?.rewardId}
-            onPick={(dest) => dest.rewardId && void doMoveImages(dest.rewardId)}
+            onPick={(dest) => void doMoveImages(dest)}
             onClose={() => setMoveImgs(null)}
           />
         )}

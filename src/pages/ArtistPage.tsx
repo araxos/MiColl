@@ -11,6 +11,7 @@ import { RewardGrid } from "@/components/RewardGrid";
 import { CardShapeButton } from "@/components/CardShapeButton";
 import { ThemeCheck } from "@/components/ThemeCheck";
 import { NewFolderDialog } from "@/components/MovePicker";
+import { isNamedCard, NAMED_CARD_MAX } from "@/lib/moveDest";
 import { BreakCard } from "@/components/BreakCard";
 import { BreakPickFields, breakPickBounds, breakPickNow, monthIndex, type BreakPick } from "@/components/BreakPick";
 import { ArtistSidebar } from "@/components/ArtistSidebar";
@@ -117,8 +118,9 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const wantPlatform = searchParams.get("platform");
   const lastPlatformKey = `micoll.lastPlatform.${artistId}`;
-  // the active tab comes from the URL so Back goes to the previous platform.
-  // by name because the ids shift
+  // the active tab comes from the URL (by name because the ids shift).
+  // Switching tabs replaces the entry, so Back leaves the creator instead of
+  // walking through the platforms
   const platform =
     (wantPlatform && artist?.platforms.find((p) => p.name === wantPlatform)) ||
     artist?.platforms.find((p) => p.name === localStorage.getItem(lastPlatformKey)) ||
@@ -131,9 +133,8 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
     next.set("platform", platform.name);
     setSearchParams(next, { replace: true });
   }, [platform, searchParams, setSearchParams]);
-  // switch tab + remember it. push = a real tab click (goes into history),
-  // following a favourite into its gallery doesn't
-  const selectPlatform = (p: Platform, push = false) => {
+  // switch tab + remember it (never a new history entry, see above)
+  const selectPlatform = (p: Platform) => {
     try {
       localStorage.setItem(lastPlatformKey, p.name);
     } catch {
@@ -141,7 +142,7 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
     }
     const next = new URLSearchParams(searchParams);
     next.set("platform", p.name);
-    setSearchParams(next, push ? undefined : { replace: true });
+    setSearchParams(next, { replace: true });
   };
   // open Details right away with ?details=1 (?rename=1 also selects the name)
   const [sidebar, setSidebar] = useState(searchParams.get("details") === "1");
@@ -1104,7 +1105,7 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
             onPick={(p) => {
               if (p.id === platform.id) return;
               fromHangRef.current = true;
-              selectPlatform(p, true);
+              selectPlatform(p);
             }}
             onMenu={platformMenu}
             onAdd={
@@ -1474,7 +1475,7 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
             return (
               <button
                 key={p.id}
-                onClick={() => selectPlatform(p, true)}
+                onClick={() => selectPlatform(p)}
                 onContextMenu={(e) => platformMenu(e, p)}
                 title={t("Right-click for options (dates, delete…)")}
                 className={cn(
@@ -1851,14 +1852,6 @@ function NumberedSection({
  * One year section. Month periods are cards, rewards directly in the year show
  * inline (then the grid buttons go into the year header).
  */
-/** The longest name of a named card (the backend checks it too). */
-const NAMED_CARD_MAX = 15;
-
-/** A card with its own name in a real year of a monthly platform ("Videos"). */
-function isNamedCard(m: Month): boolean {
-  return (m.year == null || m.year >= 1000) && m.month != null && m.month > 12 && !m.yearName;
-}
-
 function YearSection({
   year,
   yearName,
