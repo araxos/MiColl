@@ -1,0 +1,1337 @@
+/* Holo cards: the packs, the cards and opening them (components/cards, pages/CardsPage). */
+
+/* ---- the pack ---- */
+.pack {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 230 / 340;
+  container-type: inline-size;
+  filter: drop-shadow(0 14px 22px rgba(0, 0, 0, 0.55));
+}
+/* a foil bag: its outline, the print, and the foil's shadows and light on it */
+.pack-foil {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  -webkit-mask: url("../../assets/cards/pack-shape.webp") 0 0 / 100% 100%;
+  mask: url("../../assets/cards/pack-shape.webp") 0 0 / 100% 100%;
+}
+.pack[data-part="strip"] {
+  clip-path: polygon(0 0, 100% 0, 100% 12.4%, 82% 11.4%, 63% 12.8%, 44% 11.6%, 24% 12.9%, 0 11.8%);
+}
+.pack[data-part="rest"] {
+  clip-path: polygon(0 11.8%, 24% 12.9%, 44% 11.6%, 63% 12.8%, 82% 11.4%, 100% 12.4%, 100% 100%, 0 100%);
+}
+/* cut open by hand, PackCut.tsx moves the cut. (on the foil, so the shadow follows it) */
+.pack:is([data-part="body"], [data-part="piece"]) .pack-foil {
+  clip-path: var(--pack-clip, none);
+}
+/* a flat pack is cut, else the light wouldn't lie on it */
+.pack-cut .pack-tilt {
+  transform: perspective(900px) rotateX(calc(var(--py, 0) * -5deg)) rotateY(calc(var(--px, 0) * 7deg));
+}
+.pack-cut[data-cut] .pack-tilt {
+  transform: none;
+}
+.pack-cut-zone {
+  cursor: grab;
+}
+.pack-cut-zone:active {
+  cursor: grabbing;
+}
+.pack-title {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 13%;
+  text-align: center;
+  color: #fff;
+  line-height: 1;
+}
+.pack-title b {
+  display: block;
+  font-size: 12.5cqw;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+.pack-title span {
+  display: block;
+  margin-top: 2.2cqw;
+  font-size: 5cqw;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.pack-print,
+.pack-print > *,
+.pack-shade,
+.pack-light {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.pack-print canvas {
+  opacity: 0;
+  transition: opacity 0.6s;
+}
+.pack-print canvas[data-drawn] {
+  opacity: 1;
+}
+.pack-shade,
+.pack-light {
+  background: 0 0 / 100% 100%;
+}
+/* the light goes with the mouse, from the one picture into the next */
+.pack-light {
+  opacity: calc(1 - 0.85 * max(var(--px, 0), -1 * var(--px, 0)));
+  transition: opacity 0.16s ease-out;
+}
+.pack-light + .pack-light {
+  opacity: max(0, -1 * var(--px, 0));
+}
+.pack-light + .pack-light + .pack-light {
+  opacity: max(0, var(--px, 0));
+}
+/* casual: black foil, the logo in the theme's two colours */
+.pack[data-skin="std"] .pack-print {
+  background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--color-brand-900) 5%, #0d0d0d), #050505 90cqw);
+}
+.pack-print > .pack-glow {
+  background: linear-gradient(90deg, var(--color-brand-500) 20%, var(--color-accent2-500) 80%);
+  -webkit-mask: url("../../assets/cards/pack-std-glow.webp") 0 0 / 100% 100%;
+  mask: url("../../assets/cards/pack-std-glow.webp") 0 0 / 100% 100%;
+  opacity: 0.22;
+}
+html:not([data-animations="off"], [data-fx-idle="1"]) .pack-glow[data-live] {
+  animation: pack-glow 6s ease-in-out infinite;
+}
+@keyframes pack-glow {
+  50% {
+    opacity: 0.42;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pack-glow {
+    animation: none !important;
+  }
+}
+.pack-print > .pack-mark {
+  inset: 31.15cqw auto auto 19.83cqw;
+  width: 73.2cqw;
+  height: 73.2cqw;
+  background: linear-gradient(
+    139deg,
+    color-mix(in srgb, var(--color-brand-200) 30%, var(--color-brand-500)) 24%,
+    var(--color-accent2-500) 75%
+  );
+  -webkit-mask: url("../../assets/icons/micoll-mark.svg") 0 0 / 100% 100%;
+  mask: url("../../assets/icons/micoll-mark.svg") 0 0 / 100% 100%;
+}
+.pack[data-skin="std"] .pack-light {
+  background-image: url("../../assets/cards/pack-std-light.webp");
+}
+.pack[data-skin="std"] .pack-light + .pack-light {
+  background-image: url("../../assets/cards/pack-std-light-l.webp");
+}
+.pack[data-skin="std"] .pack-light + .pack-light + .pack-light {
+  background-image: url("../../assets/cards/pack-std-light-r.webp");
+}
+.pack[data-skin="std"] .pack-title {
+  bottom: 18.6cqw;
+}
+.pack[data-skin="std"] .pack-title b {
+  font-size: 9.4cqw;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.pack[data-skin="std"] .pack-title span {
+  font-size: 4.1cqw;
+  font-weight: 500;
+}
+.pack[data-skin="iridescent"] .pack-shade {
+  background-image: url("../../assets/cards/pack-iri-shade.webp");
+}
+.pack[data-skin="iridescent"] .pack-light {
+  background-image: url("../../assets/cards/pack-iri-light.webp");
+}
+.pack[data-skin="iridescent"] .pack-light + .pack-light {
+  background-image: url("../../assets/cards/pack-iri-light-l.webp");
+}
+.pack[data-skin="iridescent"] .pack-light + .pack-light + .pack-light {
+  background-image: url("../../assets/cards/pack-iri-light-r.webp");
+}
+.pack[data-skin="iridescent"] .pack-title {
+  bottom: 18cqw;
+  font-family: "Iri Unbounded", var(--font-sans);
+  text-shadow: 0 0 1.5cqw rgba(20, 10, 60, 0.55);
+}
+.pack[data-skin="iridescent"] .pack-title b {
+  font-weight: 600;
+  font-size: 8.6cqw;
+  letter-spacing: 0.02em;
+}
+.pack[data-skin="iridescent"] .pack-title span {
+  font-size: 4.4cqw;
+  font-weight: 500;
+}
+.pack[data-skin="cyberpunk"] .pack-print {
+  background: #fcee0a;
+}
+.pack-print > .ink-mark {
+  inset: 32.5cqw auto auto 20.8cqw;
+  width: 70.8cqw;
+  height: 70.8cqw;
+}
+.pack[data-skin="cyberpunk"] .pack-shade {
+  background-image: url("../../assets/cards/pack-cyber-shade.webp");
+}
+.pack[data-skin="cyberpunk"] .pack-light {
+  background-image: url("../../assets/cards/pack-cyber-light.webp");
+}
+.pack[data-skin="cyberpunk"] .pack-light + .pack-light {
+  background-image: url("../../assets/cards/pack-cyber-light-l.webp");
+}
+.pack[data-skin="cyberpunk"] .pack-light + .pack-light + .pack-light {
+  background-image: url("../../assets/cards/pack-cyber-light-r.webp");
+}
+.pack[data-skin="cyberpunk"] .pack-title {
+  bottom: 18.6cqw;
+  font-family: Orbitron, var(--font-sans);
+  color: #07080c;
+  text-transform: uppercase;
+}
+.pack[data-skin="cyberpunk"] .pack-title b {
+  font-family: "MiColl Cut", Orbitron, var(--font-sans);
+  font-size: 8.6cqw;
+  letter-spacing: 0.02em;
+}
+.pack[data-skin="cyberpunk"] .pack-title span {
+  font-size: 4cqw;
+  letter-spacing: 0.1em;
+  opacity: 1;
+}
+.pack[data-skin="sakura"] .pack-shade {
+  background-image: url("../../assets/cards/pack-sakura-shade.webp");
+}
+.pack[data-skin="sakura"] .pack-light {
+  background-image: url("../../assets/cards/pack-sakura-light.webp");
+}
+.pack[data-skin="sakura"] .pack-light + .pack-light {
+  background-image: url("../../assets/cards/pack-sakura-light-l.webp");
+}
+.pack[data-skin="sakura"] .pack-light + .pack-light + .pack-light {
+  background-image: url("../../assets/cards/pack-sakura-light-r.webp");
+}
+.pack[data-skin="sakura"] .pack-title {
+  bottom: 18.6cqw;
+  font-family: "Zen Maru Gothic", var(--font-sans);
+  color: #ffd3e4;
+  text-shadow: 0 0 1.5cqw rgba(60, 5, 30, 0.85);
+}
+.pack[data-skin="sakura"] .pack-title b {
+  font-family: "MiColl Petal", "Zen Maru Gothic", var(--font-sans);
+  font-size: 10.4cqw;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  color: #ffe6f0;
+}
+.pack[data-skin="sakura"] .pack-title span {
+  font-size: 4.2cqw;
+}
+.pack[data-skin="corruptruby"] .pack-shade {
+  background-image: url("../../assets/cards/pack-pyre-shade.webp");
+}
+.pack[data-skin="corruptruby"] .pack-light {
+  background-image: url("../../assets/cards/pack-pyre-light.webp");
+}
+.pack[data-skin="corruptruby"] .pack-light + .pack-light {
+  background-image: url("../../assets/cards/pack-pyre-light-l.webp");
+}
+.pack[data-skin="corruptruby"] .pack-light + .pack-light + .pack-light {
+  background-image: url("../../assets/cards/pack-pyre-light-r.webp");
+}
+.pack[data-skin="corruptruby"] .pack-title {
+  bottom: 18cqw;
+  text-shadow: 0 0 1.5cqw rgba(60, 0, 20, 0.8);
+}
+.pack[data-skin="corruptruby"] .pack-title b {
+  font-family: "Pyre Display", var(--font-sans);
+  font-weight: 600;
+  font-size: 9cqw;
+  letter-spacing: 0.02em;
+}
+.pack[data-skin="corruptruby"] .pack-title span {
+  font-size: 4.6cqw;
+}
+
+/* ---- a card ---- */
+.hcard {
+  position: relative;
+  aspect-ratio: 5 / 7;
+  container-type: inline-size;
+}
+.hcard-front,
+.hcard-back {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 5cqw;
+  box-shadow: 0 12px 26px -8px rgba(0, 0, 0, 0.75);
+}
+/* the frame is the foil's own colour, the picture sits in it */
+.hcard-front {
+  background: var(--foil);
+}
+.hcard-pic {
+  position: absolute;
+  inset: 2.2cqw;
+  overflow: hidden;
+  border-radius: 3.4cqw;
+  background: #0a0a0c;
+}
+.hcard-plate {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  padding: 14cqw 5cqw 4cqw;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.82));
+  color: #fff;
+  font-size: max(11px, 6.4cqw);
+  font-weight: 600;
+  line-height: 1.2;
+  transition: opacity 0.2s;
+}
+.hcard-front[data-names="hover"] .hcard-plate {
+  opacity: 0;
+}
+.hcard:hover .hcard-front[data-names="hover"] .hcard-plate {
+  opacity: 1;
+}
+/* Rainbow: an edge of clear glass. The picture lies blurred under it, the light on the
+   glass is a drawn picture (assets/cards), the same for every card */
+.hcard-front[data-foil="prism"] {
+  background: #0a0a0c;
+}
+.hcard-under {
+  position: absolute;
+  inset: 0;
+  filter: blur(0.9cqw) saturate(1.2) brightness(1.3);
+  transform: scale(1.03);
+}
+.hcard-front[data-foil="prism"] .hcard-pic {
+  inset: 2.7cqw;
+  border-radius: 2.3cqw;
+}
+.hcard-edge {
+  position: absolute;
+  inset: 0;
+  background: url("../../assets/cards/glass-frame.webp") center / 100% 100%;
+  pointer-events: none;
+}
+/* Mother-of-pearl: liquid opal that flows round the picture. Two big discs (the colours,
+   and a veil of light the other way round) turn behind a mask, that only costs the
+   graphics card a little. The gloss and the rims over it stay where they are */
+.hcard-flow {
+  --shape: url("../../assets/cards/opal-mask.webp");
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0.93;
+  -webkit-mask: var(--shape) center / 100% 100%;
+  mask: var(--shape) center / 100% 100%;
+  pointer-events: none;
+}
+.hcard-flow i {
+  position: absolute;
+  left: -38cqw;
+  top: -18cqw;
+  width: 176cqw;
+  height: 176cqw;
+  background: url("../../assets/cards/opal-flow.webp") center / 100% 100%;
+  animation: hcard-flow 48s linear infinite paused;
+}
+.hcard-flow i + i {
+  background-image: url("../../assets/cards/opal-veil.webp");
+  animation-duration: 34s;
+  animation-direction: reverse;
+}
+.hcard-front[data-flow] .hcard-flow i {
+  animation-play-state: running;
+}
+:is([data-animations="off"], [data-fx-idle="1"]) .hcard-front .hcard-flow i {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hcard-front .hcard-flow i {
+    animation: none;
+  }
+}
+@keyframes hcard-flow {
+  to {
+    rotate: 1turn;
+  }
+}
+.hcard-front[data-foil="pearl"] .hcard-edge {
+  background-image: url("../../assets/cards/opal-gloss.webp");
+}
+.hcard-front[data-foil="pearl"] .hcard-pic {
+  inset: 0;
+  border-radius: inherit;
+}
+.hcard-front[data-foil="pearl"] .hcard-plate {
+  padding: 14cqw 7cqw 6.5cqw;
+}
+/* Neon grid: a neon tube in a dark, narrow case. The mask is the tube with its glow, cyan
+   and magenta turn behind it and a brighter light runs through. The white core lies on top */
+.hcard-front[data-foil="neon"] {
+  background: #090a12;
+}
+.hcard-front[data-foil="neon"] .hcard-pic {
+  inset: 3cqw;
+  border-radius: 2cqw;
+}
+.hcard-front[data-foil="neon"] .hcard-edge {
+  background-image: url("../../assets/cards/neon-frame.webp");
+}
+.hcard-front[data-foil="neon"] .hcard-flow {
+  --shape: url("../../assets/cards/neon-mask.webp");
+  opacity: 1;
+}
+.hcard-front[data-foil="neon"] .hcard-flow i {
+  border-radius: 50%;
+  background: conic-gradient(from -20deg, #00e5ff, #5a8bff 14%, #ff2bd6 26% 50%, #5a8bff 62%, #00e5ff 74%);
+  animation-duration: 16s;
+}
+.hcard-front[data-foil="neon"] .hcard-flow i + i {
+  background: conic-gradient(transparent 78%, rgba(255, 255, 255, 0.85) 97%, transparent);
+  animation-duration: 7s;
+  animation-direction: normal;
+}
+/* once in a while it flickers like a real one */
+html:not([data-animations="off"]) .hcard-front[data-foil="neon"][data-flow] .hcard-flow {
+  animation: hcard-flicker 13s linear infinite;
+}
+@keyframes hcard-flicker {
+  0%,
+  94%,
+  95.6%,
+  97%,
+  100% {
+    opacity: 1;
+  }
+  94.6% {
+    opacity: 0.45;
+  }
+  96.2% {
+    opacity: 0.65;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html .hcard-front[data-foil="neon"][data-flow] .hcard-flow {
+    animation: none !important;
+  }
+}
+/* Blossoms: small petals drift round the edge, light blossoms sit in two corners. Two discs
+   of petals turn at their own pace, the mask lets them fade out towards the picture */
+.hcard-front[data-foil="blossoms"] .hcard-pic {
+  inset: 0;
+  border-radius: inherit;
+}
+.hcard-front[data-foil="blossoms"] .hcard-pic::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 4cqw 0.6cqw rgba(77, 13, 41, 0.7);
+  pointer-events: none;
+}
+.hcard-front[data-foil="blossoms"] .hcard-plate {
+  padding: 14cqw 7cqw 6.5cqw;
+}
+.hcard-front[data-foil="blossoms"] .hcard-edge {
+  background-image: url("../../assets/cards/sakura-frame.webp");
+}
+.hcard-front[data-foil="blossoms"] .hcard-flow {
+  --shape: url("../../assets/cards/sakura-mask.webp");
+  opacity: 1;
+}
+.hcard-front[data-foil="blossoms"] .hcard-flow i {
+  background-image: url("../../assets/cards/sakura-petals.webp");
+  animation-duration: 110s;
+}
+.hcard-front[data-foil="blossoms"] .hcard-flow i + i {
+  transform: rotate(137deg) scaleX(-1);
+  animation-duration: 74s;
+  animation-direction: normal;
+}
+/* Ruby fire: the edge is burnt, and an uneven line still glows. The char is a picture. Over
+   it lie the glow and the white-hot line, each a mask with two discs behind it: the heat,
+   and the ash that turns against it, so spots flare up and die down again */
+.hcard-front[data-foil="embers"] {
+  background: #0b0406;
+}
+.hcard-front[data-foil="embers"] .hcard-pic {
+  inset: 0;
+  border-radius: inherit;
+}
+.hcard-front[data-foil="embers"] .hcard-plate {
+  padding: 14cqw 8cqw 8cqw;
+}
+.hcard-front[data-foil="embers"] .hcard-edge {
+  background-image: url("../../assets/cards/ember-char.webp");
+}
+.hcard-front[data-foil="embers"] .hcard-flow {
+  --shape: url("../../assets/cards/ember-glow.webp");
+  z-index: 1;
+  opacity: 1;
+}
+.hcard-front[data-foil="embers"] .hcard-core {
+  --shape: url("../../assets/cards/ember-core.webp");
+}
+.hcard-front[data-foil="embers"] .hcard-flow i {
+  border-radius: 50%;
+  background: #ff2a38;
+  animation-name: none;
+}
+.hcard-front[data-foil="embers"] .hcard-core i {
+  background: url("../../assets/cards/ember-heat.webp") center / 100% 100%;
+  animation-name: hcard-flow;
+  animation-duration: 95s;
+  animation-direction: reverse;
+}
+.hcard-front[data-foil="embers"] .hcard-flow i + i {
+  background: url("../../assets/cards/ember-ash.webp") center / 100% 100%;
+  animation-name: hcard-flow;
+  animation-duration: 80s;
+  animation-direction: normal;
+}
+.hcard-front[data-foil="embers"] .hcard-core i + i {
+  opacity: 0.72;
+}
+.hcard-sparks {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.6s;
+  -webkit-mask: linear-gradient(transparent 4%, #000 60%);
+  mask: linear-gradient(transparent 4%, #000 60%);
+  pointer-events: none;
+}
+.hcard-sparks i {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 280cqw;
+  background: url("../../assets/cards/ember-sparks.webp") 0 0 / 100cqw 140cqw;
+  animation: hcard-float 9s linear infinite paused;
+}
+.hcard-sparks i + i {
+  background-position: 0 50cqw;
+  transform: scaleX(-1);
+  animation-duration: 14s;
+}
+html:not([data-animations="off"]) .hcard-front[data-flow] .hcard-sparks {
+  opacity: 1;
+}
+html:not([data-animations="off"], [data-fx-idle="1"]) .hcard-front[data-flow] .hcard-sparks i {
+  animation-play-state: running;
+}
+@keyframes hcard-float {
+  to {
+    translate: 0 -140cqw;
+  }
+}
+/* the glow breathes, the hot line flickers a little faster */
+html:not([data-animations="off"], [data-fx-idle="1"]) .hcard-front[data-foil="embers"][data-flow] .hcard-flow {
+  animation: hcard-flare 3.7s ease-in-out infinite;
+}
+html:not([data-animations="off"], [data-fx-idle="1"]) .hcard-front[data-foil="embers"][data-flow] .hcard-core {
+  animation-duration: 2.3s;
+}
+@keyframes hcard-flare {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  17% {
+    opacity: 0.8;
+  }
+  29% {
+    opacity: 0.94;
+  }
+  46% {
+    opacity: 0.7;
+  }
+  63% {
+    opacity: 1;
+  }
+  74% {
+    opacity: 0.84;
+  }
+  86% {
+    opacity: 0.97;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html .hcard-front[data-foil="embers"][data-flow] :is(.hcard-flow, .hcard-flow i) {
+    animation: none !important;
+  }
+  .hcard-sparks {
+    display: none;
+  }
+}
+/* Gold has no frame, it shines: a line of light round the card, and rays that break out of
+   the edge into the picture. Two discs of rays turn against each other behind a mask, where
+   they meet a ray lights up and dies down again */
+.hcard-front[data-foil="gold"] .hcard-pic {
+  inset: 0;
+  border-radius: inherit;
+}
+.hcard-front[data-foil="gold"] .hcard-plate {
+  padding: 14cqw 7cqw 6.5cqw;
+}
+.hcard-front[data-foil="gold"] .hcard-edge {
+  background-image: url("../../assets/cards/aureole-edge.webp");
+}
+.hcard-front[data-foil="gold"] .hcard-flow {
+  --shape: url("../../assets/cards/aureole-mask.webp");
+  opacity: 1;
+}
+.hcard-front[data-foil="gold"] .hcard-flow i {
+  background-image: url("../../assets/cards/aureole-rays.webp");
+  animation-duration: 90s;
+}
+.hcard-front[data-foil="gold"] .hcard-flow i + i {
+  transform: rotate(151deg) scaleX(-1);
+  animation-duration: 64s;
+}
+html:not([data-animations="off"], [data-fx-idle="1"]) .hcard-front[data-foil="gold"][data-flow] .hcard-flow {
+  animation: hcard-flood 6.5s ease-in-out infinite;
+}
+@keyframes hcard-flood {
+  50% {
+    opacity: 0.68;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html .hcard-front[data-foil="gold"][data-flow] .hcard-flow {
+    animation: none !important;
+  }
+}
+.hcard-front[data-foil="gold"] {
+  box-shadow:
+    0 12px 26px -8px rgba(0, 0, 0, 0.75),
+    0 0 26px rgba(255, 196, 70, 0.6);
+}
+
+.hcard-back {
+  display: grid;
+  place-items: center;
+  background: #15101a;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+.hcard-back-line {
+  position: absolute;
+  inset: 4.5cqw;
+  border-radius: 3cqw;
+  border: 1px solid;
+}
+.hcard-back[data-skin="std"] {
+  border-color: transparent;
+  background:
+    radial-gradient(circle at 50% 46%, color-mix(in srgb, var(--color-brand-900) 3%, #070707), #020202 88cqw) padding-box,
+    linear-gradient(
+        155deg,
+        color-mix(in srgb, var(--color-brand-500) 42%, #050505),
+        color-mix(in srgb, var(--color-accent2-500) 42%, #050505)
+      )
+      border-box;
+}
+.hcard-back[data-skin="std"] img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+/* the light: a picture says where it is, the colours turn behind that. (the gradient's angle turns, not
+   the element: that would be a layer of its own, and at 150% screen scaling its last column of pixels
+   comes out unmasked. 30 steps a second are enough for a light this soft) */
+@property --backlight {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 33deg;
+}
+.hcard-backlight {
+  position: absolute;
+  inset: 0;
+  -webkit-mask: url("../../assets/cards/back-std-glow.webp") 0 0 / 100% 100% no-repeat;
+  mask: url("../../assets/cards/back-std-glow.webp") 0 0 / 100% 100% no-repeat;
+}
+.hcard-backlight--edge {
+  -webkit-mask-image: url("../../assets/cards/back-std-edge.webp");
+  mask-image: url("../../assets/cards/back-std-edge.webp");
+}
+.hcard-backlight > i {
+  --lit: var(--color-brand-500);
+  --dim: var(--color-accent2-500);
+  position: absolute;
+  left: -38.6cqw;
+  top: -19cqw;
+  width: 176cqw;
+  height: 176cqw;
+  background: linear-gradient(var(--backlight), color-mix(in srgb, var(--dim) 42%, transparent) 40%, var(--lit) 60%);
+}
+.hcard-backlight--edge > i {
+  --lit: color-mix(in srgb, var(--color-brand-100) 85%, var(--color-brand-500));
+  --dim: color-mix(in srgb, var(--color-brand-100) 78%, var(--color-accent2-500));
+}
+html:not([data-animations="off"]) .hcard-backlight > i {
+  animation: hcard-backlight 16s steps(480) infinite paused;
+}
+html:not([data-animations="off"], [data-fx-idle="1"]) .hcard-back[data-live] .hcard-backlight > i {
+  animation-play-state: running;
+}
+@keyframes hcard-backlight {
+  to {
+    --backlight: 393deg;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html .hcard-backlight > i {
+    animation: none !important;
+  }
+}
+.hcard-back[data-skin="cyberpunk"] {
+  border: 0;
+  border-radius: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 90%, 86% 100%, 0 100%);
+  background: #fcee0a url("../../assets/cards/back-cyberpunk.webp") center / 100% 100%;
+}
+/* the logo in magenta, cyan and black. The fourth is a slice that jumps out in the glitch */
+.ink-mark {
+  position: absolute;
+  left: 25.3cqw;
+  top: 37.3cqw;
+  width: 60cqw;
+  height: 60cqw;
+}
+.ink-mark > * {
+  position: absolute;
+  inset: 0;
+}
+.ink-mark > :nth-child(1) {
+  transform: translate(-1.4cqw, 1cqw);
+}
+.ink-mark > :nth-child(2) {
+  transform: translate(1.4cqw, -1cqw);
+}
+.ink-mark > :nth-child(4) {
+  opacity: 0;
+}
+html:not([data-animations="off"], [data-fx-idle="1"]) .ink-mark[data-live] > * {
+  animation: 7s steps(1, end) var(--delay) infinite;
+}
+html:not([data-animations="off"], [data-fx-idle="1"]) .ink-mark[data-live] {
+  > :nth-child(1) {
+    animation-name: hcard-ink-a;
+  }
+  > :nth-child(2) {
+    animation-name: hcard-ink-b;
+  }
+  > :nth-child(3) {
+    animation-name: hcard-ink-c;
+  }
+  > :nth-child(4) {
+    animation-name: hcard-slice;
+  }
+}
+@keyframes hcard-ink-a {
+  93% {
+    transform: translate(-5cqw, 0.4cqw);
+  }
+  94.2% {
+    transform: translate(3cqw, 2cqw);
+  }
+  95.4% {
+    transform: translate(-3.4cqw, -0.8cqw);
+  }
+  96.6% {
+    transform: translate(-1.4cqw, 1cqw);
+  }
+}
+@keyframes hcard-ink-b {
+  93% {
+    transform: translate(4.6cqw, -0.6cqw);
+  }
+  94.2% {
+    transform: translate(-3.4cqw, -1.6cqw);
+  }
+  95.4% {
+    transform: translate(3.8cqw, 1cqw);
+  }
+  96.6% {
+    transform: translate(1.4cqw, -1cqw);
+  }
+}
+@keyframes hcard-ink-c {
+  93% {
+    clip-path: polygon(0 0, 100% 0, 100% 38%, 0 38%, 0 52%, 100% 52%, 100% 100%, 0 100%);
+  }
+  94.2% {
+    clip-path: polygon(0 0, 100% 0, 100% 62%, 0 62%, 0 73%, 100% 73%, 100% 100%, 0 100%);
+  }
+  95.4% {
+    clip-path: polygon(0 0, 100% 0, 100% 26%, 0 26%, 0 34%, 100% 34%, 100% 100%, 0 100%);
+  }
+  96.6% {
+    clip-path: none;
+  }
+}
+@keyframes hcard-slice {
+  93% {
+    opacity: 1;
+    clip-path: inset(38% 0 48% 0);
+    transform: translateX(6cqw);
+  }
+  94.2% {
+    opacity: 1;
+    clip-path: inset(62% 0 27% 0);
+    transform: translateX(-7cqw);
+  }
+  95.4% {
+    opacity: 1;
+    clip-path: inset(26% 0 66% 0);
+    transform: translateX(4cqw);
+  }
+  96.6% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ink-mark > * {
+    animation: none !important;
+  }
+}
+.hcard-back[data-skin="iridescent"] {
+  border-color: rgba(191, 184, 255, 0.6);
+  background: radial-gradient(circle at 50% 43%, #1b1a3d, #14143a 24cqw, #080a1b 92cqw);
+}
+.hcard-back[data-skin="iridescent"] .hcard-back-line {
+  color: rgba(204, 194, 255, 0.5);
+  border-radius: 1.4cqw;
+}
+/* the bubble is 76cqw wide, its picture has a little room around it (ROOM in lib/bubble.ts).
+   The outer box swings to and fro, the inner one up and down */
+.hcard-bubble {
+  position: absolute;
+  left: 7.44cqw;
+  top: 27.44cqw;
+  width: 85.12cqw;
+  height: 85.12cqw;
+}
+.hcard-bubble > div,
+.hcard-bubble img,
+.hcard-bubble canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.hcard-bubble-glow {
+  position: absolute;
+  inset: -26cqw;
+  background: radial-gradient(
+    circle,
+    transparent 35.4cqw,
+    rgba(110, 94, 200, 0.66) 37.2cqw,
+    rgba(110, 94, 200, 0.3) 43cqw,
+    rgba(110, 94, 200, 0.12) 50cqw,
+    transparent 66cqw
+  );
+}
+.hcard-bubble canvas {
+  opacity: 0;
+  transition: opacity 0.5s;
+}
+.hcard-bubble canvas[data-drawn] {
+  opacity: 1;
+}
+.hcard-bubble img {
+  transition: opacity 0.5s;
+}
+.hcard-bubble img:has(+ canvas[data-drawn]) {
+  opacity: 0;
+}
+.hcard-bubble-mark {
+  position: absolute;
+  left: 26.1cqw;
+  top: 20.8cqw;
+  width: 40cqw;
+  height: 40cqw;
+  filter: drop-shadow(0 0 0.8cqw rgba(214, 204, 255, 0.75)) drop-shadow(0 0 3cqw rgba(170, 150, 255, 0.6));
+}
+.hcard-bubble-mark i {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, #e6deff 14%, #ffe2f8 34%, #dcfaf0 60%, #d9f0ff 86%);
+  -webkit-mask: url("../../assets/icons/micoll-mark.svg") center / 100% 100%;
+  mask: url("../../assets/icons/micoll-mark.svg") center / 100% 100%;
+}
+.hcard-back[data-float] .hcard-bubble {
+  animation: hcard-sway var(--x) ease-in-out calc(var(--x) / -2) infinite alternate paused;
+}
+.hcard-back[data-float] .hcard-bubble > div {
+  animation: hcard-bob var(--y) ease-in-out calc(var(--y) / -2) infinite alternate paused;
+}
+/* the logo follows a moment later, like something light inside of it */
+.hcard-back[data-float] .hcard-bubble-mark {
+  animation: hcard-lag var(--x) ease-in-out calc(var(--x) / -2 + 0.45s) infinite alternate paused;
+}
+.hcard-back[data-float="on"] :is(.hcard-bubble, .hcard-bubble > div, .hcard-bubble-mark) {
+  animation-play-state: running;
+}
+html[data-fx-idle="1"] .hcard-back[data-float] :is(.hcard-bubble, .hcard-bubble > div, .hcard-bubble-mark) {
+  animation-play-state: paused;
+}
+@keyframes hcard-sway {
+  from {
+    transform: translateX(calc(var(--way) * -3.6cqw)) rotate(calc(var(--way) * -3deg));
+  }
+  to {
+    transform: translateX(calc(var(--way) * 3.6cqw)) rotate(calc(var(--way) * 3deg));
+  }
+}
+@keyframes hcard-bob {
+  from {
+    transform: translateY(2.6cqw);
+  }
+  to {
+    transform: translateY(-2.6cqw);
+  }
+}
+@keyframes hcard-lag {
+  from {
+    transform: translateX(calc(var(--way) * 1.3cqw)) rotate(calc(var(--way) * -2.5deg));
+  }
+  to {
+    transform: translateX(calc(var(--way) * -1.3cqw)) rotate(calc(var(--way) * 2.5deg));
+  }
+}
+.hcard-back[data-skin="sakura"] {
+  border-color: rgba(255, 184, 214, 0.6);
+  background: #1a0512 url("../../assets/cards/back-sakura.webp") center / 100% 100% border-box;
+}
+/* the petals the wind takes (lib/petalWind.ts, or a picture of them) */
+.hcard-back[data-skin="sakura"] :is(canvas, img) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.hcard-back[data-skin="corruptruby"] {
+  border-color: rgba(255, 56, 107, 0.55);
+  background: #0c0307;
+}
+/* the logo burnt through paper: the fire, the paper with the hole, the glowing rim, sparks */
+.hcard-burn {
+  position: absolute;
+  left: calc(20cqw - 1px);
+  top: calc(42cqw - 1px);
+  width: 68cqw;
+  height: 56cqw;
+}
+.hcard-burn > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.hcard-burn canvas {
+  opacity: 0;
+  transition: opacity 0.6s;
+}
+.hcard-burn canvas[data-drawn] {
+  opacity: 1;
+}
+.hcard-burn-paper {
+  position: absolute;
+  left: -1px;
+  top: -1px;
+  width: 100cqw;
+  max-width: none;
+  height: 140cqw;
+}
+.hcard-burn i {
+  opacity: 0.45;
+  background: url("../../assets/cards/back-burnt-rim-a.webp") 0 0 / 100% 100%;
+}
+.hcard-burn i + i {
+  background-image: url("../../assets/cards/back-burnt-rim-b.webp");
+}
+.hcard-burn-sparks {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  -webkit-mask: linear-gradient(transparent 2%, #000 40%);
+  mask: linear-gradient(transparent 2%, #000 40%);
+}
+.hcard-burn-sparks i {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 280cqw;
+  background: url("../../assets/cards/back-burnt-sparks.webp") 0 0 / 100cqw 140cqw;
+}
+.hcard-back[data-burn] .hcard-burn i {
+  animation: hcard-glim 5.3s ease-in-out var(--delay) infinite paused;
+}
+.hcard-back[data-burn] .hcard-burn i + i {
+  animation-duration: 7.1s;
+  animation-direction: reverse;
+}
+.hcard-back[data-burn] .hcard-burn-sparks i {
+  animation: hcard-float 17s linear var(--delay) infinite paused;
+}
+.hcard-back[data-burn="on"] :is(.hcard-burn, .hcard-burn-sparks) i {
+  animation-play-state: running;
+}
+html[data-fx-idle="1"] .hcard-back[data-burn] :is(.hcard-burn, .hcard-burn-sparks) i {
+  animation-play-state: paused;
+}
+@keyframes hcard-glim {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+  22% {
+    opacity: 0.95;
+  }
+  38% {
+    opacity: 0.45;
+  }
+  55% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 0.25;
+  }
+}
+html[data-accent="cyberpunk"] .hcard-front {
+  border-radius: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 90%, 86% 100%, 0 100%);
+}
+html[data-accent="cyberpunk"] .hcard-pic {
+  border-radius: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 90.4%, 86.6% 100%, 0 100%);
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="prism"] .hcard-pic {
+  border-radius: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 90.8%, 86.8% 100%, 0 100%);
+}
+html[data-accent="cyberpunk"] .hcard-edge {
+  background-image: url("../../assets/cards/glass-frame-cut.webp");
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="pearl"] .hcard-edge {
+  background-image: url("../../assets/cards/opal-gloss-cut.webp");
+}
+html[data-accent="cyberpunk"] .hcard-flow {
+  --shape: url("../../assets/cards/opal-mask-cut.webp");
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="neon"] .hcard-pic {
+  border-radius: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 90.9%, 87% 100%, 0 100%);
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="neon"] .hcard-edge {
+  background-image: url("../../assets/cards/neon-frame-cut.webp");
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="neon"] .hcard-flow {
+  --shape: url("../../assets/cards/neon-mask-cut.webp");
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="blossoms"] .hcard-pic {
+  clip-path: none;
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="blossoms"] .hcard-pic::after {
+  background: linear-gradient(135deg, transparent 155.8cqw, rgba(77, 13, 41, 0.7) 159.8cqw);
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="blossoms"] .hcard-edge {
+  background-image: url("../../assets/cards/sakura-frame-cut.webp");
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="blossoms"] .hcard-flow {
+  --shape: url("../../assets/cards/sakura-mask-cut.webp");
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="embers"] .hcard-pic {
+  clip-path: none;
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="embers"] .hcard-edge {
+  background-image: url("../../assets/cards/ember-char-cut.webp");
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="embers"] .hcard-flow {
+  --shape: url("../../assets/cards/ember-glow-cut.webp");
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="embers"] .hcard-core {
+  --shape: url("../../assets/cards/ember-core-cut.webp");
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="gold"] .hcard-pic {
+  clip-path: none;
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="gold"] .hcard-edge {
+  background-image: url("../../assets/cards/aureole-edge-cut.webp");
+}
+html[data-accent="cyberpunk"] .hcard-front[data-foil="gold"] .hcard-flow {
+  --shape: url("../../assets/cards/aureole-mask-cut.webp");
+}
+
+/* ---- opening ---- */
+.packs-stage {
+  background: #070409;
+}
+.packs-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(60% 60% at 50% 52%, color-mix(in srgb, var(--stage) 30%, transparent), transparent);
+  pointer-events: none;
+}
+.packs-stage {
+  --stage: var(--color-brand-500);
+}
+html[data-accent="cyberpunk"] .packs-stage {
+  --stage: #00a6bd;
+}
+html[data-accent="iridescent"] .packs-stage {
+  --stage: #b7a4ff;
+}
+html[data-accent="sakura"] .packs-stage {
+  --stage: #f472b6;
+}
+html[data-accent="corruptruby"] .packs-stage {
+  --stage: #ff1464;
+}
+/* a rare card without animations (else cardFlare.ts lights it) */
+.hcard-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  box-shadow:
+    0 0 10px var(--glow),
+    0 0 34px var(--glow);
+  pointer-events: none;
+}
+html[data-accent="cyberpunk"] .hcard-glow {
+  border-radius: 0;
+}
+
+/* ---- the album ---- */
+/* a sleeve: an empty place, or one with a picture in it (data-full) */
+.album-slot {
+  --sleeve: var(--color-brand-300);
+  container-type: inline-size;
+  aspect-ratio: 5 / 7;
+  border-radius: 8px;
+}
+.album-slot-in {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  border: 1.5px dashed color-mix(in srgb, var(--sleeve) 42%, transparent);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.055), rgba(0, 0, 0, 0.3));
+  color: color-mix(in srgb, var(--sleeve) 70%, transparent);
+  transition:
+    border-color 0.15s,
+    color 0.15s;
+}
+.album-slot[data-full] .album-slot-in {
+  border-style: solid;
+  border-color: #f6c453;
+}
+.album-slot--pick {
+  cursor: pointer;
+}
+.album-slot--pick:is(:hover, :focus-visible) .album-slot-in {
+  border-color: var(--sleeve);
+  color: var(--sleeve);
+}
+.album-slot-peek {
+  position: absolute;
+  inset: 0;
+  filter: grayscale(0.75) brightness(0.6);
+}
+.album-slot-star {
+  position: relative;
+  width: 26cqw;
+  height: 26cqw;
+  max-width: 34px;
+  max-height: 34px;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.7));
+}
+.album-slot[data-full] .album-slot-star {
+  color: #f6c453;
+}
+.album-slot-name {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  padding: 18px 8px 7px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.6));
+  color: #e4e4e7;
+  font-size: 12px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* rewards far away aren't laid out */
+.album-group {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 260px;
+}
+.album-page-tile {
+  transition:
+    translate 0.15s,
+    border-color 0.15s;
+}
+.album-page-tile:is(:hover, :focus-visible) {
+  translate: 0 -2px;
+  border-color: color-mix(in srgb, var(--color-brand-300) 70%, transparent);
+}
+.album-hint {
+  color: #a1a1aa;
+}
+html[data-accent="cyberpunk"] .album-slot {
+  --sleeve: #00e5ff;
+  border-radius: 0;
+}
+html[data-accent="cyberpunk"] .album-slot-in {
+  clip-path: polygon(0 0, 100% 0, 100% 90%, 86% 100%, 0 100%);
+  background: #080b12;
+}
+/* the line along the cut corner */
+html[data-accent="cyberpunk"] .album-slot-in::after {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  background: linear-gradient(135deg, transparent calc(94.2% - 1.5px), color-mix(in srgb, var(--sleeve) 60%, transparent) 0);
+}
+html[data-accent="cyberpunk"] .album-slot[data-full] .album-slot-in::after {
+  background: linear-gradient(135deg, transparent calc(94.2% - 1.5px), #fcee0a 0);
+}
+html[data-accent="cyberpunk"] .album-slot[data-full] .album-slot-in {
+  border-color: #fcee0a;
+}
+html[data-accent="cyberpunk"] .album-slot[data-full] .album-slot-star {
+  color: #fcee0a;
+}
+html[data-accent="cyberpunk"] .album-page-tile:is(:hover, :focus-visible) {
+  border-color: #fcee0a;
+}
+html[data-accent="iridescent"] .album-slot {
+  --sleeve: #e3d9ff;
+  border-radius: 14px;
+}
+html[data-accent="iridescent"] .album-slot-in {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.16), rgba(30, 26, 60, 0.4));
+}
+html[data-accent="iridescent"] .album-page-tile:is(:hover, :focus-visible) {
+  border-color: #d8ccff;
+}
+/* its background can be nearly white: dark glass behind what is written there */
+html[data-accent="iridescent"] .album-page-tile,
+html[data-accent="iridescent"] .album-search {
+  background: rgba(38, 38, 62, 0.72);
+}
+html[data-accent="iridescent"] .album-head {
+  text-shadow:
+    0 0 2px rgba(20, 20, 50, 0.8),
+    0 1px 7px rgba(20, 20, 50, 1);
+}
+html[data-accent="iridescent"] .album-hint {
+  color: #fff;
+  text-shadow: 0 1px 4px rgba(20, 20, 50, 0.75);
+}
+html[data-accent="sakura"] .album-slot {
+  --sleeve: #f9a8d4;
+  border-radius: 14px 5px 14px 5px;
+}
+html[data-accent="sakura"] .album-page-tile:is(:hover, :focus-visible) {
+  border-color: #f9a8d4;
+}
+html[data-accent="corruptruby"] .album-slot {
+  --sleeve: #ff7aa8;
+}
+html[data-accent="corruptruby"] .album-slot-in {
+  border-style: solid;
+  background: #0c0307;
+}
+html[data-accent="corruptruby"] .album-slot[data-full] .album-slot-in {
+  border-color: #ffd6e4;
+  box-shadow: 0 0 10px rgba(255, 20, 100, 0.8);
+}
+html[data-accent="corruptruby"] .album-page-tile:is(:hover, :focus-visible) {
+  border-color: #ffd6e4;
+}
+
+/* ---- polishing a card: light runs over its back ---- */
+.hcard-sweep {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 14px;
+  pointer-events: none;
+}
+.hcard-sweep i {
+  position: absolute;
+  inset: -20% -60%;
+  background: linear-gradient(
+    105deg,
+    transparent 40%,
+    rgba(255, 214, 236, 0.35) 45%,
+    rgba(255, 255, 255, 0.85) 50%,
+    rgba(196, 232, 255, 0.35) 55%,
+    transparent 60%
+  );
+  mix-blend-mode: screen;
+  animation: hcard-sweep 0.6s 0.3s ease-in-out 2 both;
+}
+@keyframes hcard-sweep {
+  from {
+    translate: -60% 0;
+  }
+  to {
+    translate: 60% 0;
+  }
+}
+html[data-accent="cyberpunk"] .hcard-sweep {
+  border-radius: 0;
+}
+
+/* the pack turns under the mouse (--px, --py like its sheen) */
+.pack-tilt {
+  transform: perspective(900px) rotateX(calc(var(--py, 0) * -13deg)) rotateY(calc(var(--px, 0) * 17deg));
+  transition: transform 0.16s ease-out;
+}
+html[data-animations="off"] .pack-tilt {
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pack-tilt {
+    transform: none;
+  }
+}
+
+/* a screenshot of the pulled cards: only them */
+.packs-stage[data-shooting] [data-no-shot],
+html:has(.packs-stage[data-shooting]) [data-toaster] {
+  visibility: hidden;
+}
+
+/* the theme's bonus: a star in the colours of the foil that comes more often */
+.theme-bonus-star {
+  background: var(--foil);
+  -webkit-mask: var(--star) center / contain no-repeat;
+  mask: var(--star) center / contain no-repeat;
+  --star: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath stroke='%23000' stroke-width='1.6' stroke-linejoin='round' d='M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5-5.9-3.2-5.9 3.2 1.2-6.5L2.5 9.5l6.6-.9z'/%3E%3C/svg%3E");
+}

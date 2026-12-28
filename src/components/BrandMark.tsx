@@ -3,7 +3,8 @@ import { cn } from "@/lib/utils";
 import { DASHBOARD_ICONS } from "@/lib/appIcon";
 import { markPhase } from "@/lib/markClock";
 import { useRubyAltLogo } from "@/lib/rubyLogo";
-import logoUrl from "@/assets/micoll-logo.png";
+import markUrl from "@/assets/icons/micoll-mark.svg";
+import originalUrl from "@/assets/icons/micoll-icon-original.svg";
 import pyreFlameUrl from "@/assets/icons/micoll-logo-pyre-flame.svg";
 
 /**
@@ -38,7 +39,7 @@ export function BrandMark({ className, solid }: { className?: string; solid?: st
         <svg viewBox="0 0 100 100" className="h-full w-full" xmlns="http://www.w3.org/2000/svg">
           <defs>
             <mask id={mid} style={{ maskType: "alpha" }}>
-              <image href={logoUrl} x="0" y="0" width="100" height="100" preserveAspectRatio="xMidYMid meet" />
+              <image href={markUrl} x="0" y="0" width="100" height="100" preserveAspectRatio="xMidYMid meet" />
             </mask>
           </defs>
           <rect x="0" y="0" width="100" height="100" fill={solid} mask={`url(#${mid})`} />
@@ -66,7 +67,7 @@ export function BrandMark({ className, solid }: { className?: string; solid?: st
   if (!stops) {
     return (
       <img
-        src={logoUrl}
+        src={originalUrl}
         alt=""
         draggable={false}
         className={cn("object-contain", className)}
@@ -102,7 +103,7 @@ export function BrandMark({ className, solid }: { className?: string; solid?: st
           </linearGradient>
           {/* icon alpha as mask */}
           <mask id={mid} style={{ maskType: "alpha" }}>
-            <image href={logoUrl} x="0" y="0" width="100" height="100" preserveAspectRatio="xMidYMid meet" />
+            <image href={markUrl} x="0" y="0" width="100" height="100" preserveAspectRatio="xMidYMid meet" />
           </mask>
         </defs>
         <rect x="0" y="0" width="100" height="100" fill={`url(#${gid})`} mask={`url(#${mid})`} />

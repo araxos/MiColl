@@ -4,6 +4,7 @@
  * (periods grouped by platform).
  */
 import { invoke, fileUrl } from "@/lib/tauri";
+import type { HoloFoil } from "@/lib/holoPicture";
 import type {
   Artist,
   ArtistLink,
@@ -1557,8 +1558,233 @@ export async function editCutout(imageB64: string, feather = 0): Promise<string>
   return invoke<string>("edit_cutout", { imageB64, feather });
 }
 
+/**
+ * What the viewer's holo needs to know about a picture, as a PNG data URL (always square):
+ * "subject" (white = subject, "isnet" model) or "depth" (white = near, "depth" model). ratio = width * 1000 / height. Without imageB64 only a mask
+ * that is there already, else null; with it (a small copy of the picture) it's made,
+ * that needs the model. Fails with "skipped" when another one was asked for.
+ */
+export async function holoMask(
+  kind: "subject" | "depth",
+  path: string,
+  ratio: number,
+  imageB64?: string,
+): Promise<string | null> {
+  return invoke<string | null>("holo_mask", { kind, path, ratio, imageB64: imageB64 ?? null });
+}
+
+/**
+ * The holo of a picture at rest, kept by the backend (data URL). `look` = which foil and
+ * how strong. With `imageB64` (a JPEG data URL) it's stored, without it only looked up.
+ */
+export async function holoStill(path: string, look: number, imageB64?: string): Promise<string | null> {
+  return invoke<string | null>("holo_still", { path, look, imageB64: imageB64 ?? null });
+}
+
+/* ---- holo cards (cards.rs) ---- */
+
+/** Packs, wishes, polishes or cards changed. */
+export const CARDS_EVENT = "cards-changed";
+
+export interface HoloCard {
+  id: string;
+  path: string;
+  /** The foil it shows, and all it has. */
+  foil: HoloFoil;
+  foils: HoloFoil[];
+  wish: boolean;
+  /** In a pack: it was there already, now it came with another foil. */
+  again: boolean;
+  creator: string | null;
+  title: string | null;
+}
+
+export interface HoloPack {
+  id: number;
+  cards: HoloCard[];
+  /** Polishes found in it. */
+  polish: number;
+}
+
+/** A picture that was wished for. */
+export interface WishCard {
+  slot: number;
+  path: string;
+  /** Its edited versions and the covers cropped from it. */
+  also: string[];
+  /** The foils its card has already (0 = not pulled yet). */
+  foils: number;
+  creator: string | null;
+  title: string | null;
+}
+
+/** How far a creator's album page is. Covers = what rewards and creators show. */
+export interface AlbumInfo {
+  creator: number;
+  covers: number;
+  coversPulled: number;
+  total: number;
+  pulled: number;
+}
+
+/** A place on an album page, with its card or still empty. */
+export interface AlbumPlace {
+  path: string;
+  reward: number;
+  title: string;
+  period: string | null;
+  cover: boolean;
+  card: HoloCard | null;
+  /** The wish place it's on. */
+  wish: number | null;
+}
+
+export interface CardsStatus {
+  packs: number;
+  daily: number;
+  dailyMax: number;
+  /** Packs a day brings, the pictures that count for it, and how many it takes for one more (null: it's the most). */
+  dailyBonus: number;
+  pictures: number;
+  nextBonus: number | null;
+  polish: number;
+  opened: number;
+  wishes: WishCard[];
+  /** Places of wishes that can't be shown or reached right now. */
+  restingSlots: number[];
+  wishesNeeded: number;
+  /** Cards since the last wish (a pack counts once it's turned over), and the one that is one for sure. */
+  misses: number;
+  wishAt: number;
+  /** From these counts on the chance for a wish goes up, and steeply. */
+  wishRises: number;
+  wishHot: number;
+  /** The creator types with pictures ("none" = without one), and the ones that are drawn (empty = all). */
+  types: { kind: string; pictures: number }[];
+  onlyTypes: string[];
+  total: number;
+  pulled: number;
+  /** The opened packs that weren't turned over completely (at most two). */
+  pending: HoloPack[];
+  press: PressStatus;
+}
+
+/** The packs given with the release, told only once (0 = none, or it was told). */
+export async function cardsGift(): Promise<number> {
+  return invoke<number>("cards_gift");
+}
+export async function cardsStatus(sfw: boolean): Promise<CardsStatus> {
+  const s = await invoke<CardsStatus>("cards_status", { sfw });
+  return { ...s, press: { ...s.press, seenAt: performance.now() } };
+}
+
+/** The pack press (press.rs). A finished pack in it doesn't count as one of `packs`. */
+export interface PressStatus {
+  /** It was started, that's needed only once. */
+  active: boolean;
+  ready: boolean;
+  /** How far the pack is, of `need` (ms). Can be below 0. */
+  done: number;
+  need: number;
+  /** When that was so (performance.now()). */
+  seenAt: number;
+}
+
+export async function pressStart(): Promise<void> {
+  await invoke("press_start");
+}
+
+/** Take the finished pack out, the press starts over. False: there is none. */
+export async function pressCollect(): Promise<boolean> {
+  return invoke<boolean>("press_collect");
+}
+
+/**
+ * Draws and stores one or two packs (fewer if there aren't enough), the foil of `theme` comes a bit more often. Rejects with
+ * "no-packs" or "no-cards".
+ */
+export async function cardsOpenPacks(count: number, sfw: boolean, theme: string): Promise<HoloPack[]> {
+  return invoke<HoloPack[]>("cards_open_packs", { count, sfw, theme });
+}
+
+/** Take a picture of a part of the window (CSS pixels) onto the clipboard. */
+export async function windowSnapshot(area: { x: number; y: number; width: number; height: number }): Promise<void> {
+  await invoke("window_snapshot", area);
+}
+
+/** Save the last one as a PNG file. */
+export async function windowSnapshotSave(dest: string): Promise<void> {
+  await invoke("window_snapshot_save", { dest });
+}
+
+export async function cardsAlbum(sfw: boolean): Promise<AlbumInfo[]> {
+  return invoke<AlbumInfo[]>("cards_album", { sfw });
+}
+
+export async function cardsAlbumPage(creator: number, sfw: boolean): Promise<AlbumPlace[]> {
+  return invoke<AlbumPlace[]>("cards_album_page", { creator, sfw });
+}
+
+/**
+ * Wish for a picture (on `slot`, else the first free place), returns the place. Rejects
+ * with "wishes-full", "wish-pulled" (it has every foil), "wish-wide", "wish-type", "wish-foreign" or "wish-unreadable".
+ */
+export async function cardsWish(path: string, slot: number | null, sfw: boolean): Promise<number> {
+  return invoke<number>("cards_wish", { path, slot, sfw });
+}
+
+/** Draw only from creators of these types (empty = all). */
+export async function cardsSetTypes(types: string[]): Promise<void> {
+  await invoke("cards_set_types", { types });
+}
+
+/** The settings key behind "only portrait pictures" — read it with `getSetting`. */
+export const CARDS_UPRIGHT_KEY = "cards_upright";
+
+/** Draw only portrait and square pictures (not setSetting: the backend looks at the shapes). */
+export async function cardsSetUpright(on: boolean): Promise<void> {
+  await invoke("cards_set_upright", { on });
+}
+
+/** All pulled cards, the newest first. */
+export async function cardsMine(sfw: boolean): Promise<HoloCard[]> {
+  return invoke<HoloCard[]>("cards_mine", { sfw });
+}
+
+/** Use a polish on a card, returns the foil it got (it shows it from now on). */
+export async function cardsPolish(card: string): Promise<HoloFoil> {
+  return invoke<HoloFoil>("cards_polish", { card });
+}
+
+/** Show another of the foils a card has. */
+export async function cardsShowFoil(card: string, foil: HoloFoil): Promise<void> {
+  await invoke("cards_show_foil", { card, foil });
+}
+
+/** An import is done and its files are where they stay: its rewards may hold packs now (CARDS_FOUND_EVENT). */
+export async function cardsImportDone(): Promise<void> {
+  await invoke("cards_import_done");
+}
+
+/** Packs were found in an import, the payload is how many. */
+export const CARDS_FOUND_EVENT = "cards-found";
+
+export async function cardsUnwish(slot: number): Promise<void> {
+  await invoke("cards_unwish", { slot });
+}
+
+/** All cards of these packs were turned over: from now on they shine. */
+export async function cardsRevealed(packs: number[]): Promise<void> {
+  await invoke("cards_revealed", { packs });
+}
+
+/** Every file that shines, with its card. */
+export async function cardsShining(): Promise<{ path: string; card: string; foil: HoloFoil; foils: HoloFoil[] }[]> {
+  return invoke("cards_shining");
+}
+
 /** The local AI models the editor can use. */
-export type AiModel = "lama" | "esrgan" | "isnet" | "sd15";
+export type AiModel = "lama" | "esrgan" | "isnet" | "depth" | "sd15";
 
 /** Load an AI model into memory now (instant when it's loaded already). */
 export async function aiWarm(model: AiModel): Promise<void> {
@@ -1626,8 +1852,9 @@ export async function migrateCoverCrops(): Promise<CoverMigration> {
   return invoke<CoverMigration>("migrate_cover_crops");
 }
 
-export async function saveCoverCrop(imageB64: string): Promise<string> {
-  return invoke<string>("save_cover_crop", { imageB64 });
+/** Save a cropped cover. `from` = the picture it was cut from (kept, see crops.rs). */
+export async function saveCoverCrop(imageB64: string, from: string): Promise<string> {
+  return invoke<string>("save_cover_crop", { imageB64, from });
 }
 
 /** Attach a saved copy to the same reward as the original. False if not indexed. */

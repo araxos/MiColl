@@ -113,6 +113,10 @@ pub enum Source {
     Templates,
     /// wished rewards that arrived (each once, see the trigger)
     Wishes,
+    /// booster packs opened, all their cards turned over
+    Packs,
+    /// pulled cards that have the gold foil
+    GoldCards,
     /// main rows on Holo
     MainOnHolo,
 }
@@ -129,7 +133,7 @@ pub struct Coin {
     pub names: &'static [&'static str],
 }
 
-const MAIN_COUNT: i64 = 12;
+const MAIN_COUNT: i64 = 13;
 
 pub const COINS: &[Coin] = &[
     Coin { id: "micollector", group: Group::Crown, icon: "Crown", source: Source::MainOnHolo, needs: &[MAIN_COUNT], names: &["MiCollector"] },
@@ -146,6 +150,7 @@ pub const COINS: &[Coin] = &[
     Coin { id: "quill", group: Group::Main, icon: "Feather", source: Source::Notes, needs: &[1, 5, 15, 30], names: &["Scribbler", "Journalist", "Chronicler", "Historian"] },
     Coin { id: "cover", group: Group::Main, icon: "BookImage", source: Source::Covers, needs: &[10, 40, 80, 150], names: &["Judge a Book", "Cover Story", "Art Director", "One of a Kind"] },
     Coin { id: "templates", group: Group::Main, icon: "BadgeCheck", source: Source::Templates, needs: &[1, 5, 15, 30], names: &["By the Book", "Fact Checker", "Verified", "Encyclopedia"] },
+    Coin { id: "packs", group: Group::Main, icon: "BoosterPack", source: Source::Packs, needs: &[100, 400, 1000, 2000], names: &["Just the Tip", "Ripper", "Whale", "Degenerate"] },
     // bonus rows
     Coin { id: "misd", group: Group::Bonus, icon: "HardDrive", source: Source::Counter(key::MISD_BYTES), needs: &[10 * GIB, 100 * GIB, 1024 * GIB, 5 * 1024 * GIB], names: &["Packer", "Mover", "Moving Company", "Warehouse"] },
     Coin { id: "phone", group: Group::Bonus, icon: "Smartphone", source: Source::Counter(key::PHONE_FILES), needs: &[100, 1_000, 5_000, 10_000], names: &["Pocket Gallery", "Carry-on", "Backpacker", "Walking Museum"] },
@@ -153,6 +158,7 @@ pub const COINS: &[Coin] = &[
     Coin { id: "cinema", group: Group::Bonus, icon: "Popcorn", source: Source::Counter(key::VIDEO_SECONDS), needs: &[HOUR, 10 * HOUR, 50 * HOUR, 200 * HOUR], names: &["Popcorn", "Tissue Box", "Edger", "Gooner"] },
     Coin { id: "wish", group: Group::Bonus, icon: "Star", source: Source::Wishes, needs: &[1, 10, 50, 100], names: &["Wish Granted", "Lucky Star", "Shooting Star", "Genie"] },
     Coin { id: "loyalty", group: Group::Bonus, icon: "CalendarCheck", source: Source::Counter(key::DAYS), needs: &[7, 30, 100, 365], names: &["Regular", "Habit", "Devotee", "Lifer"] },
+    Coin { id: "gold", group: Group::Bonus, icon: "Pickaxe", source: Source::GoldCards, needs: &[20], names: &["Gold Digger"] },
     // secret ones
     Coin { id: "night_owl", group: Group::Secret, icon: "Clock", source: Source::Counter(key::NIGHT_OWL), needs: &[1], names: &["Night Owl"] },
     Coin { id: "deja_vu", group: Group::Secret, icon: "Repeat", source: Source::Counter(key::DEJA_VU), needs: &[1], names: &["Déjà-vu"] },
@@ -198,7 +204,66 @@ pub fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
     if !has_seen {
         conn.execute("ALTER TABLE achievement_coins ADD COLUMN seen INTEGER NOT NULL DEFAULT 1", [])?;
     }
+    ensure_packs(conn)?;
     seed(conn)
+}
+
+/// The column with how many packs each tier brought already (cards.rs), what's missing is
+/// given by pay_packs. Its forerunner "paid" only said that a tier had brought its packs:
+/// one, the last tier two.
+fn ensure_packs(conn: &Connection) -> rusqlite::Result<()> {
+    let has = |column: &str| {
+        conn.prepare("SELECT 1 FROM pragma_table_info('achievement_coins') WHERE name = ?1")?.exists([column])
+    };
+    if has("packs")? {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("ALTER TABLE achievement_coins ADD COLUMN packs INTEGER NOT NULL DEFAULT 0", [])?;
+    if has("paid")? {
+        tx.execute("UPDATE achievement_coins SET packs = 1 WHERE paid = 1", [])?;
+        for c in COINS {
+            tx.execute(
+                "UPDATE achievement_coins SET packs = 2 WHERE paid = 1 AND coin = ?1 AND tier >= ?2",
+                params![c.id, c.needs.len() as i64],
+            )?;
+        }
+        tx.execute("ALTER TABLE achievement_coins DROP COLUMN paid", [])?;
+    }
+    tx.commit()
+}
+
+/// What a tier brings: Bronze 1 booster pack, Silver 2, Gold 3, and the last one of a coin
+/// (Holo, or the only one it has) 5.
+fn packs_for(coin: &str, tier: i64) -> i64 {
+    match COINS.iter().find(|c| c.id == coin) {
+        Some(c) if tier >= c.needs.len() as i64 => 5,
+        Some(_) => tier,
+        None => 0,
+    }
+}
+
+/// Give the packs the reached tiers didn't bring yet.
+pub fn pay_packs(conn: &Connection) -> rusqlite::Result<()> {
+    let had: Vec<(String, i64, i64)> = conn
+        .prepare_cached("SELECT coin, tier, packs FROM achievement_coins")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let due: Vec<(&str, i64, i64)> =
+        had.iter().map(|(c, t, had)| (c.as_str(), *t, packs_for(c, *t) - had)).filter(|d| d.2 > 0).collect();
+    if due.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    for (coin, tier, n) in &due {
+        tx.execute("UPDATE achievement_coins SET packs = packs + ?3 WHERE coin = ?1 AND tier = ?2", params![coin, tier, n])?;
+    }
+    crate::cards::give_packs(&tx, due.iter().map(|d| d.2).sum())?;
+    tx.commit()?;
+    if let Some(app) = APP.get() {
+        let _ = app.emit(crate::cards::EVENT, ());
+    }
+    Ok(())
 }
 
 /* ---- counting from the app -------------------------------------------------- */
@@ -244,6 +309,12 @@ pub fn count_once(conn: &Connection, k: &str) {
 /// Look at the library and tell what it reached.
 pub fn check(conn: &Connection) {
     told(check_all(conn), "library");
+}
+
+/// A pack was opened or a card polished: only the coins about cards.
+pub fn check_cards(conn: &Connection) {
+    let coins: Vec<&Coin> = COINS.iter().filter(|c| matches!(c.source, Source::Packs | Source::GoldCards)).collect();
+    told(award(conn, &coins), "cards");
 }
 
 /// The inbox holds `n` items now; from some to none is Clean Desk.
@@ -441,6 +512,7 @@ fn award(conn: &Connection, coins: &[&Coin]) -> rusqlite::Result<Vec<Earned>> {
             out.push(Earned { coin: coin.id.into(), tier, name: coin.names[(tier - 1) as usize].into() });
         }
     }
+    pay_packs(conn)?;
     Ok(out)
 }
 
@@ -522,6 +594,11 @@ impl<'c> Library<'c> {
             Source::Covers => self.count("SELECT COUNT(*) FROM rewards WHERE cover_custom = 1"),
             Source::Templates => self.count("SELECT COUNT(*) FROM applied_templates"),
             Source::Wishes => self.count("SELECT COUNT(*) FROM achievement_wishes"),
+            Source::Packs => self.count("SELECT COUNT(*) FROM holo_packs WHERE revealed = 1"),
+            Source::GoldCards => self.count(
+                "SELECT COUNT(*) FROM holo_cards WHERE foils LIKE '%gold%'
+                  AND pack IN (SELECT id FROM holo_packs WHERE revealed = 1)",
+            ),
             Source::MainOnHolo => {
                 let ids: Vec<&str> = COINS.iter().filter(|c| c.group == Group::Main).map(|c| c.id).collect();
                 let mut n = 0;
@@ -678,13 +755,79 @@ mod tests {
             assert!(ids.insert(c.id), "{} twice", c.id);
             assert_eq!(c.needs.len(), c.names.len(), "{}", c.id);
             assert!(c.needs.windows(2).all(|w| w[0] < w[1]), "{}", c.id);
-            let tiers = if matches!(c.group, Group::Main | Group::Bonus) { 4 } else { 1 };
+            let tiers = if matches!(c.group, Group::Main | Group::Bonus) && c.id != "gold" { 4 } else { 1 };
             assert_eq!(c.needs.len(), tiers, "{}", c.id);
             if c.group == Group::Main {
                 main += 1;
             }
         }
         assert_eq!(main, MAIN_COUNT);
+    }
+
+    #[test]
+    fn every_tier_brings_its_packs_once() {
+        let c = db();
+        let start = extra(&c);
+        let mut all = 0;
+        for (more, packs) in [(50, 1), (150, 2), (300, 3), (500, 5), (500, 0)] {
+            add(&c, key::EXPAND, more).unwrap(); // Bronze, Silver, Gold, Holo, nothing new
+            all += packs;
+            assert_eq!(extra(&c) - start, all);
+        }
+        assert_eq!(all, 11);
+        add(&c, key::ERASED, 500).unwrap(); // three at once
+        assert_eq!(extra(&c) - start, 11 + 6);
+        once(&c, key::WAIFU).unwrap(); // only one tier, so its last
+        assert_eq!(extra(&c) - start, 17 + 5);
+        // reached before there were packs: once, later
+        c.execute("INSERT INTO achievement_coins(coin, tier, at) VALUES('art', 1, 0), ('gone', 1, 0)", []).unwrap();
+        for _ in 0..2 {
+            pay_packs(&c).unwrap();
+            assert_eq!(extra(&c) - start, 23);
+        }
+    }
+
+    fn extra(c: &Connection) -> i64 {
+        c.query_row("SELECT extra FROM holo_state", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn coins_paid_the_old_way_get_only_the_difference() {
+        let c = db();
+        // as it was: a tier had brought its packs (1, the last one 2) or not
+        c.execute_batch(
+            "ALTER TABLE achievement_coins DROP COLUMN packs;
+             ALTER TABLE achievement_coins ADD COLUMN paid INTEGER NOT NULL DEFAULT 0;
+             INSERT INTO achievement_coins(coin, tier, at, paid)
+             VALUES('art', 1, 0, 1), ('art', 2, 0, 1), ('art', 3, 0, 1), ('art', 4, 0, 1),
+                   ('waifu', 1, 0, 1), ('love', 1, 0, 0), ('love', 2, 0, 0), ('gone', 1, 0, 1);",
+        )
+        .unwrap();
+        let start = extra(&c);
+        for _ in 0..3 {
+            ensure_tables(&c).unwrap();
+            pay_packs(&c).unwrap();
+            // art 0+1+2+3, waifu 3, love 1+2
+            assert_eq!(extra(&c) - start, 12);
+        }
+    }
+
+    #[test]
+    fn opened_packs_and_gold_cards_count() {
+        let c = db();
+        for i in 0..101 {
+            c.execute("INSERT INTO holo_packs(id, at, revealed) VALUES(?1, 0, ?2)", params![i, i < 100]).unwrap();
+            c.execute(
+                "INSERT INTO holo_cards(id, file_path, size, hash, foil, foils, pack, pos, wish) VALUES(?1, ?1, 1, ?1, 'prism', 'prism,gold', ?2, 0, 0)",
+                params![format!("c{i}"), i],
+            )
+            .unwrap();
+        }
+        check_cards(&c);
+        // (the pack that isn't turned over yet doesn't count)
+        assert_eq!((tier(&c, "packs"), tier(&c, "gold")), (1, 1));
+        c.execute("UPDATE holo_cards SET foils = 'prism'", []).unwrap();
+        assert_eq!(Library::new(&c).value(Source::GoldCards).unwrap(), 0);
     }
 
     #[test]

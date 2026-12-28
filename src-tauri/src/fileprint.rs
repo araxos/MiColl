@@ -1,5 +1,5 @@
 //! Fingerprints of the pictures something hangs on (versions, favourites, collections,
-//! sets), so a picture renamed or moved outside MiColl (in the Explorer) gets its things
+//! sets, cropped covers), so a picture renamed or moved outside MiColl (in the Explorer) gets its things
 //! back on the next rescan.
 //!
 //! A fingerprint is the picture's size and a hash of its first and last 64 KB, of the
@@ -36,7 +36,8 @@ const HELD: &str = "SELECT orig_path AS p FROM image_versions
                     UNION SELECT file_path FROM favorites
                     UNION SELECT file_path FROM wallpaper_favs
                     UNION SELECT file_path FROM collection_items
-                    UNION SELECT file_path FROM wall_set_items";
+                    UNION SELECT file_path FROM wall_set_items
+                    UNION SELECT orig_path FROM cover_crops WHERE orig_path IS NOT NULL";
 
 /// A file's fingerprint: (plain size, hash).
 pub type Print = (i64, String);

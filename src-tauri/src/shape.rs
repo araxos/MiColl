@@ -46,6 +46,17 @@ fn landscape(path: &str, thumb_dir: &Path, key: Option<[u8; 32]>) -> Option<bool
     Some(w > h)
 }
 
+/// One picture by itself, without its thumbnail (an encrypted one is decrypted).
+pub fn is_landscape(path: &str, key: Option<[u8; 32]>) -> Option<bool> {
+    let p = Path::new(path);
+    let (w, h) = if crypto::file_is_encrypted(p) {
+        size_of(Cursor::new(crypto::read_plaintext(&crypto::Dek::from_bytes(key?), p).ok()?))?
+    } else {
+        size_of(BufReader::new(std::fs::File::open(p).ok()?))?
+    };
+    Some(w > h)
+}
+
 /// For each path, in the same order.
 pub fn landscapes(paths: &[String], thumb_dir: &Path, key: Option<[u8; 32]>) -> Vec<Option<bool>> {
     let next = AtomicUsize::new(0);

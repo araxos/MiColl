@@ -30,6 +30,8 @@ pub enum Model {
     Lama,
     Esrgan,
     Isnet,
+    /// Depth Anything V2 Small: how near everything in a picture is (the viewer's holo).
+    Depth,
     /// Stable Diffusion 1.5 inpainting (ONNX fp16, several files), Expand's HQ fill.
     Sd15,
 }
@@ -78,6 +80,7 @@ impl Model {
             "lama" => Ok(Model::Lama),
             "esrgan" => Ok(Model::Esrgan),
             "isnet" => Ok(Model::Isnet),
+            "depth" => Ok(Model::Depth),
             "sd15" => Ok(Model::Sd15),
             other => Err(format!("unknown AI model '{other}'")),
         }
@@ -92,6 +95,8 @@ impl Model {
             // IS-Net general-use, best cutout model in rembg. Apache-2.0 (RMBG-1.4 is
             // non-commercial).
             Model::Isnet => "isnet-general-use.onnx",
+            // only the Small one is Apache-2.0, the bigger ones are non-commercial
+            Model::Depth => "depth-anything-v2-small.onnx",
             // a folder, the files are in SD15_PARTS
             Model::Sd15 => "sd15-inpaint",
         }
@@ -110,17 +115,19 @@ impl Model {
             Model::Esrgan => "https://huggingface.co/OwlMaster/AllFilesRope/resolve/d783e61585b3d83a85c91ca8a3b299e8ade94d72/realesr-general-x4v3.onnx",
             // rembg's own release asset
             Model::Isnet => "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx",
+            Model::Depth => "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx",
             // the release page, the files are in SD15_PARTS
             Model::Sd15 => "https://github.com/araxos/MiColl/releases/tag/models-sd15-inpaint-v1",
         }
     }
     /// SHA-256 of the real file. A download that doesn't match gets thrown away.
-    /// LaMa + ESRGAN: from Hugging Face, IS-Net: md5 checked against rembg's own value.
+    /// LaMa + ESRGAN + Depth: from Hugging Face, IS-Net: md5 checked against rembg's own value.
     fn sha256(self) -> &'static str {
         match self {
             Model::Lama => "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6",
             Model::Esrgan => "09b757accd747d7e423c1d352b3e8f23e77cc5742d04bae958d4eb8082b76fa4",
             Model::Isnet => "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a",
+            Model::Depth => "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c",
             Model::Sd15 => "",
         }
     }
@@ -130,6 +137,7 @@ impl Model {
             Model::Lama => 50_000_000,
             Model::Esrgan => 2_000_000,
             Model::Isnet => 150_000_000,
+            Model::Depth => 90_000_000,
             Model::Sd15 => 0,
         }
     }
@@ -138,6 +146,7 @@ impl Model {
             Model::Lama => "lama",
             Model::Esrgan => "esrgan",
             Model::Isnet => "isnet",
+            Model::Depth => "depth",
             Model::Sd15 => "sd15",
         }
     }
@@ -1210,15 +1219,13 @@ fn upscale_tiled(
 
 /* ---- IS-Net background removal ---------------------------------------- */
 
-/// Cut out the subject: IS-Net on a 1024x1024 copy, scale the mask back up and use
-/// it as alpha. feather softens the edge in px (0 = raw).
-/// Only alpha changes, the colors stay.
-pub fn cutout(app_data: &Path, img: &RgbaImage, feather: u32) -> Result<RgbaImage, String> {
-    let (w, h) = (img.width(), img.height());
-    if w == 0 || h == 0 {
+/// The subject's mask from IS-Net: white = subject. Always the network's own size
+/// (1024x1024), so it's stretched when the picture isn't square.
+pub fn matte(app_data: &Path, img: &RgbaImage) -> Result<GrayImage, String> {
+    if img.width() == 0 || img.height() == 0 {
         return Err("empty image".into());
     }
-    let matte = with_session(app_data, Model::Isnet, |session| {
+    with_session(app_data, Model::Isnet, |session| {
         // read name and shape from the model instead of trusting it
         let input = session.inputs().first().ok_or("cutout model has no inputs")?;
         let input_name = input.name().to_string();
@@ -1287,9 +1294,68 @@ pub fn cutout(app_data: &Path, img: &RgbaImage, feather: u32) -> Result<RgbaImag
             }
         }
         Ok(m)
-    })?;
+    })
+}
 
-    let mut alpha = image::imageops::resize(&matte, w, h, FilterType::CatmullRom);
+/* ---- depth (the viewer's holo) ---------------------------------------- */
+
+/// Depth Anything works in patches of 14 px, 518 is the size it was trained at.
+const DEPTH_NET: u32 = 518;
+
+/// How near everything in the picture is: white = near, black = far. Always
+/// DEPTH_NET x DEPTH_NET, so it's stretched when the picture isn't square.
+pub fn depth(app_data: &Path, img: &RgbaImage) -> Result<GrayImage, String> {
+    if img.width() == 0 || img.height() == 0 {
+        return Err("empty image".into());
+    }
+    with_session(app_data, Model::Depth, |session| {
+        let input = session.inputs().first().ok_or("depth model has no inputs")?.name().to_string();
+        let net = DEPTH_NET;
+        let n = (net * net) as usize;
+        let small = image::imageops::resize(img, net, net, FilterType::CatmullRom);
+        // ImageNet mean/std
+        const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
+        const STD: [f32; 3] = [0.229, 0.224, 0.225];
+        let mut data = vec![0f32; 3 * n];
+        for (x, y, p) in small.enumerate_pixels() {
+            for c in 0..3 {
+                data[c * n + (y * net + x) as usize] = (p[c] as f32 / 255.0 - MEAN[c]) / STD[c];
+            }
+        }
+        let tensor = Tensor::from_array((vec![1usize, 3, net as usize, net as usize], data))
+            .map_err(|e| format!("depth tensor: {e}"))?;
+        let outputs = session
+            .run(ort::inputs![input => tensor])
+            .map_err(|e| format!("depth inference: {e}"))?;
+        let (shape, out) = outputs[0]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| format!("read depth output: {e}"))?;
+        if out.len() != n {
+            return Err(format!("unexpected depth output shape: {shape:?}"));
+        }
+        GrayImage::from_raw(net, net, spread(out)).ok_or_else(|| "depth image".to_string())
+    })
+}
+
+/// Values to 0..255 over their whole range. The outermost percent on each side is cut off,
+/// otherwise one odd spot takes the range away from everything else.
+fn spread(values: &[f32]) -> Vec<u8> {
+    let mut sorted: Vec<f32> = values.iter().copied().filter(|v| v.is_finite()).collect();
+    if sorted.is_empty() {
+        return vec![0; values.len()];
+    }
+    sorted.sort_unstable_by(f32::total_cmp);
+    let at = |q: usize| sorted[(sorted.len() - 1) * q / 100];
+    let (lo, hi) = (at(1), at(99));
+    let span = if hi - lo > 1e-6 { hi - lo } else { 1.0 };
+    values.iter().map(|v| ((v - lo) / span * 255.0).round().clamp(0.0, 255.0) as u8).collect()
+}
+
+/// Cut out the subject: its mask scaled back up is the alpha. feather softens the edge in
+/// px (0 = raw). Only alpha changes, the colors stay.
+pub fn cutout(app_data: &Path, img: &RgbaImage, feather: u32) -> Result<RgbaImage, String> {
+    let (w, h) = (img.width(), img.height());
+    let mut alpha = image::imageops::resize(&matte(app_data, img)?, w, h, FilterType::CatmullRom);
     if feather > 0 {
         alpha = crate::edit::feather_mask(&alpha, feather.min(64) as i32);
     }
@@ -1407,13 +1473,24 @@ mod tests {
         assert!(matches!(Model::from_id("lama"), Ok(Model::Lama)));
         assert!(matches!(Model::from_id("esrgan"), Ok(Model::Esrgan)));
         assert!(matches!(Model::from_id("isnet"), Ok(Model::Isnet)));
+        assert!(matches!(Model::from_id("depth"), Ok(Model::Depth)));
         assert!(Model::from_id("nope").is_err());
+    }
+
+    #[test]
+    fn depth_uses_the_whole_range_despite_outliers() {
+        let mut v: Vec<f32> = (0..1000).map(|i| i as f32 / 1000.0).collect();
+        v.extend([900.0, f32::NAN]);
+        let s = spread(&v);
+        assert_eq!((s[0], s[1000], s.len()), (0, 255, 1002));
+        assert!((120..136).contains(&s[500]), "the middle stays the middle: {}", s[500]);
+        assert_eq!(spread(&[2.0; 5]), vec![0; 5]);
     }
 
     #[test]
     fn every_model_has_its_own_file_url_and_id() {
         // a copy-paste mistake in file() would make two models overwrite each other
-        let all = [Model::Lama, Model::Esrgan, Model::Isnet];
+        let all = [Model::Lama, Model::Esrgan, Model::Isnet, Model::Depth];
         for (i, a) in all.iter().enumerate() {
             for b in all.iter().skip(i + 1) {
                 assert_ne!(a.file(), b.file());

@@ -31,12 +31,12 @@ const listeners = new Set<() => void>();
 /* ---- Effect groups ------------------------------------------------------ */
 
 /**
- * The effects that can be turned off one by one. tags/cards/sfw/logo are in every
+ * The effects that can be turned off one by one. tags/covers/cards/sfw/logo are in every
  * theme, holo/shimmer/editor only in the premium themes, and those are kept per theme
  * (turning off the cyberpunk holo leaves the iridescent one alone).
  */
-export type FxGroup = "tags" | "cards" | "sfw" | "logo" | "holo" | "vhs" | "shimmer" | "editor";
-export const FX_COMMON_GROUPS: FxGroup[] = ["tags", "cards", "sfw", "logo"];
+export type FxGroup = "tags" | "covers" | "cards" | "sfw" | "logo" | "holo" | "vhs" | "shimmer" | "editor";
+export const FX_COMMON_GROUPS: FxGroup[] = ["tags", "covers", "cards", "sfw", "logo"];
 export const FX_PREMIUM_GROUPS: FxGroup[] = ["holo", "vhs", "shimmer", "editor"];
 /** Premium groups that only one theme has (the VHS screen of the cyberpunk card frame). */
 export const FX_THEME_ONLY: Partial<Record<FxGroup, string>> = { vhs: "cyberpunk" };

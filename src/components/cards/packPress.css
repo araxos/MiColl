@@ -1,0 +1,12 @@
+/* the machine of the pack press (PackPress.tsx), drawn by lib/pressPaint.ts */
+.press-machine {
+  width: 11rem;
+  margin: 0 -0.75rem;
+  flex-shrink: 0;
+  aspect-ratio: 112 / 152;
+}
+@media (max-width: 1010px) {
+  .press-machine {
+    width: 8.5rem;
+  }
+}

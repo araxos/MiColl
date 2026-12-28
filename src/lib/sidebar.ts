@@ -62,9 +62,13 @@ const TAGS_KEY = "micoll.dockTags";
 export const setDockTags = (on: boolean) => write(TAGS_KEY, on);
 export const useDockTags = () => useFlag(TAGS_KEY);
 
+const CARDS_KEY = "micoll.dockCards";
+export const setDockCards = (on: boolean) => write(CARDS_KEY, on);
+export const useDockCards = () => useFlag(CARDS_KEY);
+
 /* The order of the Dock's pages, dragged in its gear panel. */
 const ORDER_KEY = "micoll.dockOrder";
-const DOCK_PAGES = ["dashboard", "wallpapers", "tags", "notes", "achievements", "wishlist", "graveyard"] as const;
+const DOCK_PAGES = ["dashboard", "wallpapers", "tags", "cards", "notes", "achievements", "wishlist", "graveyard"] as const;
 export type DockPage = (typeof DOCK_PAGES)[number];
 
 /** The saved order. Unknown pages drop out, one it doesn't know yet (added by an update)

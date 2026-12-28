@@ -326,6 +326,88 @@ fn make_jpeg(cache_dir: &Path, src: &str, size: u32, key: Option<[u8; 32]>, prio
     Ok(jpeg)
 }
 
+/* ---- subject masks and depth (the viewer's holo) ----------------------------------- */
+
+/// What a mask says about its picture, first letter of its file name.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum MaskKind {
+    Subject,
+    Depth,
+    /// not a mask: the holo at rest, as a JPEG (`ratio` = which foil, how strong)
+    Still,
+}
+
+/// Where a mask of `src` is kept: in the previews cache, so the same limit goes for it.
+/// `ratio` = width * 1000 / height of the picture as it's shown.
+fn mask_file(cache_dir: &Path, kind: MaskKind, src: &str, ratio: u32) -> Result<PathBuf, String> {
+    let mtime = std::fs::metadata(src)
+        .map_err(|e| format!("stat {src}: {e}"))?
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let letter = match kind {
+        MaskKind::Subject => 'm',
+        MaskKind::Depth => 'd',
+        MaskKind::Still => 's',
+    };
+    Ok(cache_dir.join(format!("{letter}{}", cache_key(src, mtime, ratio)).replace(".jpg", ".png")))
+}
+
+/// The kept mask (PNG), None when it isn't made yet or can't be read (locked).
+pub fn cached_mask(
+    cache_dir: &Path,
+    kind: MaskKind,
+    src: &str,
+    ratio: u32,
+    key: Option<[u8; 32]>,
+) -> Result<Option<Vec<u8>>, String> {
+    let file = mask_file(cache_dir, kind, src, ratio)?;
+    let Ok(cached) = std::fs::read(&file) else { return Ok(None) };
+    mark_used(&file);
+    if !crypto::is_encrypted(&cached) {
+        return Ok(Some(cached));
+    }
+    Ok(key.and_then(|k| crypto::Dek::from_bytes(k).decrypt_bytes(&cached).ok()))
+}
+
+/// Keep a mask (encrypted with a key), returns it as PNG.
+pub fn keep_mask(
+    cache_dir: &Path,
+    kind: MaskKind,
+    src: &str,
+    ratio: u32,
+    key: Option<[u8; 32]>,
+    mask: image::GrayImage,
+) -> Result<Vec<u8>, String> {
+    let mut png = Vec::new();
+    image::DynamicImage::ImageLuma8(mask)
+        .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|e| format!("encode mask: {e}"))?;
+    keep_bytes(cache_dir, kind, src, ratio, key, &png)?;
+    Ok(png)
+}
+
+/// Keep a finished file next to the masks (encrypted with a key).
+pub fn keep_bytes(
+    cache_dir: &Path,
+    kind: MaskKind,
+    src: &str,
+    ratio: u32,
+    key: Option<[u8; 32]>,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let to_cache = match key {
+        Some(k) => crypto::Dek::from_bytes(k).encrypt_bytes(bytes),
+        None => bytes.to_vec(),
+    };
+    std::fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
+    if std::fs::write(mask_file(cache_dir, kind, src, ratio)?, &to_cache).is_ok() {
+        note_written(cache_dir, to_cache.len() as u64);
+    }
+    Ok(())
+}
 
 /* ---- animated covers ---------------------------------------------------- */
 // The webview decodes a GIF at full size on every frame, even in a small tile.
@@ -794,6 +876,33 @@ mod tests {
 
         let jpeg = thumb_jpeg(&cache, &src_s, 256, None).expect("persisted preview serves offline");
         assert!(image::load_from_memory(&jpeg).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// a mask is found again for the same picture only, and never lies open with a key
+    #[test]
+    fn a_mask_is_kept_per_picture_and_encrypted() {
+        use MaskKind::{Depth, Subject};
+        let base = std::env::temp_dir().join(format!("micoll_mask_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let src = base.join("a.jpg");
+        std::fs::write(&src, b"x").unwrap();
+        let src = src.to_string_lossy().into_owned();
+        let cache = base.join("previews");
+        let mask = image::GrayImage::from_pixel(8, 8, image::Luma([200]));
+        let key = Some([7u8; 32]);
+
+        assert_eq!(cached_mask(&cache, Subject, &src, 700, key).unwrap(), None);
+        let png = keep_mask(&cache, Subject, &src, 700, key, mask).unwrap();
+        assert_eq!(cached_mask(&cache, Subject, &src, 700, key).unwrap(), Some(png));
+        // the depth is something else, and so is the same file locked or in another shape
+        assert_eq!(cached_mask(&cache, Depth, &src, 700, key).unwrap(), None);
+        assert_eq!(cached_mask(&cache, Subject, &src, 700, None).unwrap(), None);
+        assert_eq!(cached_mask(&cache, Subject, &src, 1400, key).unwrap(), None);
+        let file = std::fs::read_dir(&cache).unwrap().flatten().next().unwrap().path();
+        assert!(crypto::is_encrypted(&std::fs::read(file).unwrap()));
+        assert!(cached_mask(&cache, Subject, &format!("{src}.gone"), 700, key).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 

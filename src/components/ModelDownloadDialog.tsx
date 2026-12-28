@@ -26,8 +26,14 @@ const ABOUT: Record<
   },
   isnet: {
     name: "IS-Net",
-    does: "Separates the subject from its background — used by the Cutout tool.",
+    does: "Separates the subject from its background — used by the Cutout tool and the Holo view.",
     size: "~178 MB",
+    licence: "Apache-2.0",
+  },
+  depth: {
+    name: "Depth Anything V2",
+    does: "Sees how near everything in a picture is — with it the Holo view moves and shines in real 3D. Without it the subject stays flat.",
+    size: "~99 MB",
     licence: "Apache-2.0",
   },
   esrgan: {

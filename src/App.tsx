@@ -22,12 +22,18 @@ import { DUPLICATES_EVENT, type DuplicateScope } from "@/lib/duplicates";
 import { StartPage } from "@/pages/StartPage";
 import { WishlistPage } from "@/pages/WishlistPage";
 import { TagsPage } from "@/pages/TagsPage";
+import { CardsPage } from "@/pages/CardsPage";
+import { AlbumPage } from "@/pages/AlbumPage";
+import { CardWindow } from "@/components/cards/CardWindow";
+import { WishSwap } from "@/components/cards/WishSwap";
+import { CardsSync, useHoloCards } from "@/lib/holoCards";
 import { FavoritesPage } from "@/pages/FavoritesPage";
 import { WallpaperHubPage } from "@/pages/WallpaperHubPage";
 import { NotesPage } from "@/pages/NotesPage";
 import { AchievementsPage } from "@/pages/AchievementsPage";
 import { CoinDefs } from "@/components/achievements/Coin";
 import { CoinNotice } from "@/components/achievements/CoinNotice";
+import { PackNotice } from "@/components/cards/PackNotice";
 import { ArtistPage } from "@/pages/ArtistPage";
 import { MonthDetailPage } from "@/pages/MonthDetailPage";
 import { SettingsPage } from "@/pages/SettingsPage";
@@ -86,6 +92,8 @@ export default function App() {
   const [dupScope, setDupScope] = useState<DuplicateScope | null>(null);
 
   const safe = useSafeMode();
+  // (no packs in safe mode)
+  const holoCards = useHoloCards() && !safe;
 
   // the phone bridge only runs while MiColl is open and unlocked (when it's switched on)
   const bridgeActive = isTauri() && booted && !locked && !safe && !firstRun && !portableOffer;
@@ -377,6 +385,11 @@ export default function App() {
             {/* the coins' light and the message when one is reached */}
             <CoinDefs />
             <CoinNotice active={booted && !locked} />
+            {/* packs found in an import */}
+            <PackNotice active={booted && !locked} />
+            <CardsSync />
+            {!locked && holoCards && <WishSwap />}
+            {!locked && holoCards && <CardWindow />}
             <AnimatePresence>
               {locked && (
                 <LockScreen
@@ -400,6 +413,11 @@ export default function App() {
               <Route path="/" element={<StartPage onLock={lockNow} />} />
               <Route path="/wishlist" element={<WishlistPage onLock={lockNow} />} />
               <Route path="/tags" element={<TagsPage onLock={lockNow} />} />
+              <Route path="/cards" element={holoCards ? <CardsPage onLock={lockNow} locked={locked} /> : <Navigate replace to="/" />} />
+              <Route
+                path="/cards/:creatorId"
+                element={holoCards ? <AlbumPage onLock={lockNow} /> : <Navigate replace to="/" />}
+              />
               <Route path="/favorites" element={<FavoritesPage onLock={lockNow} />} />
               <Route path="/wallpapers" element={<WallpaperHubPage onLock={lockNow} />} />
               <Route path="/notes" element={<NotesPage onLock={lockNow} />} />

@@ -69,9 +69,11 @@ import { HealthPanel } from "@/components/HealthPanel";
 import { useData } from "@/store";
 import { useActions } from "@/actions";
 import * as api from "@/api/library";
-import { ACCENTS, accentUnlocked, applyAccent, getAccent, useAccent, useLicensee, useTrialUntil, toggleOnClass, isPremium, packOf, packUnlocked, premiumUnlocked, THEME_PACKS, usePackLicence, useVisiblePacks, type AccentDef, type AccentKey } from "@/lib/theme";
+import { ACCENTS, accentUnlocked, applyAccent, getAccent, useAccent, useLicensee, useTrialUntil, isPremium, packOf, packUnlocked, premiumUnlocked, THEME_PACKS, usePackLicence, useVisiblePacks, type AccentDef, type AccentKey } from "@/lib/theme";
 import { SALES_OPEN } from "@/lib/sales";
 import { cn } from "@/lib/utils";
+import { Toggle } from "@/components/ui/Toggle";
+import { setHoloCards, useHoloCards } from "@/lib/holoCards";
 import { isTauri } from "@/lib/tauri";
 import { collectionDir, rootFromPicked } from "@/lib/collection";
 import { version as PKG_VERSION } from "../../package.json";
@@ -187,7 +189,7 @@ const SECTIONS: NavSection[] = [
     label: "Appearance",
     Icon: Palette,
     keywords:
-      "theme accent colour color premium look sand grain crystal glints classic unlock beta iridescent sakura cyberpunk animation animations motion background wallpaper custom picture image dim darken brightness reset hide creator names card shapes reward tiles tile shape format ratio square card poster banner portrait 4x5 4x6 5x10 10x5 creator page month page app icon taskbar logo colour rose purple blue green yellow overview grid gallery thumbnails tiles open reward folder explorer viewer first picture start mode",
+      "theme accent colour color premium look holo cards packs album collect trading card portrait landscape vertical horizontal upright only sand grain crystal glints classic unlock beta iridescent sakura cyberpunk animation animations motion background wallpaper custom picture image dim darken brightness reset hide creator names card shapes reward tiles tile shape format ratio square card poster banner portrait 4x5 4x6 5x10 10x5 creator page month page app icon taskbar logo colour rose purple blue green yellow overview grid gallery thumbnails tiles open reward folder explorer viewer first picture start mode",
   },
   {
     id: "performance",
@@ -545,6 +547,7 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
         : []),
     ]);
   };
+  const holoCards = useHoloCards();
   const [cardFx, setCardFxOn] = useState(getCardFx());
   const toggleCardFx = (on: boolean) => {
     setCardFxOn(on);
@@ -696,6 +699,22 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
       alive = false;
     };
   }, [backed]);
+  // holo cards only from portrait pictures
+  const [cardsUpright, setCardsUpright] = useState(false);
+  useEffect(() => {
+    if (!backed) return;
+    let alive = true;
+    api.getSetting(api.CARDS_UPRIGHT_KEY)
+      .then((v) => alive && setCardsUpright(v === "true"))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [backed]);
+  const toggleCardsUpright = (on: boolean) => {
+    setCardsUpright(on);
+    api.cardsSetUpright(on).catch(() => setCardsUpright(!on));
+  };
   const toggleCloseToTray = (on: boolean) => {
     setCloseToTrayOn(on);
     api.setCloseToTray(on).catch((e) => {
@@ -1037,6 +1056,7 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
       setStatus(tf("Error: {error}", { error: String(e) }));
     } finally {
       setBusy(false);
+      void api.cardsImportDone().catch(() => {});
     }
   };
 
@@ -1316,7 +1336,7 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
         ? ruby
           ? "ruby-chip ruby-chip--on font-medium"
           : premiumAccent
-            ? "bg-white/10 font-medium text-zinc-100"
+            ? cn("bg-white/10 font-medium text-zinc-100", sak && "sak-nav-on")
             : // normal themes: the picked one in the accent, not plain grey
               "bg-brand-500/20 font-medium text-brand-50 ring-1 ring-inset ring-brand-300/30 [&>svg]:text-brand-200"
         : premiumAccent
@@ -1467,7 +1487,7 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
       })}
     </ul>
   );
-  const railBox = "rounded-2xl border border-white/10 bg-zinc-900/55 p-2 shadow-xl shadow-black/20 backdrop-blur-lg";
+  const railBox = "settings-rail rounded-2xl border border-white/10 bg-zinc-900/55 p-2 shadow-xl shadow-black/20 backdrop-blur-lg";
 
   return (
     <Layout onLock={onLock} titleSlot={<span className="font-medium text-zinc-100">{t("Settings")}</span>}>
@@ -1559,7 +1579,9 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
               ? iriInner
               : ruby
                 ? "border-[#ff7aa8]/35 bg-[#ff1464]/[0.05]"
-                : "border-yellow-300/20 bg-yellow-300/[0.03]",
+                : sak
+                  ? "sak-pack"
+                  : "border-yellow-300/20 bg-yellow-300/[0.03]",
           )}
         >
         <div className="mb-3">
@@ -1874,6 +1896,26 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
             <Toggle checked={cardFx} onChange={toggleCardFx} />
           </div>
           {fxOpen && <FxGroupList mainOn={cardFx} />}
+        </div>
+        <div className={cn("mt-3", cardInner)}>
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-zinc-100">{t("Holo cards")}</h2>
+              <p className="settings-desc mt-0.5 text-sm text-zinc-400">{t("Every day brings a pack with cards of your pictures. A picture whose card you pulled shines like a trading card. Off: no packs, no album and no holos, and your cards stay saved.")}</p>
+            </div>
+            <Toggle checked={holoCards} onChange={setHoloCards} />
+          </div>
+          {holoCards && (
+            <div className="mt-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-zinc-100">{t("Only portrait pictures")}</h3>
+                <p className="settings-desc mt-0.5 text-sm text-zinc-400">
+                  {t("Packs, wishes and the album leave out landscape pictures, square ones stay. Landscape cards you already have are kept.")}
+                </p>
+              </div>
+              <Toggle checked={cardsUpright} onChange={toggleCardsUpright} />
+            </div>
+          )}
         </div>
         {/* holo frequency moved to Performance */}
         {/* class icon visibility (0% removes it) */}
@@ -3032,12 +3074,15 @@ function BetaTag() {
   );
 }
 
-/** Simple on/off switch. */
 /** What each effect group is called and does (Settings → Animations). */
 const FX_GROUP_TEXT: Record<FxGroup, { label: string; desc: string }> = {
   tags: {
     label: "Class icons on hover",
     desc: "The ♥, stars and other class icons that fly out when you hover a creator card.",
+  },
+  covers: {
+    label: "Holo covers on hover",
+    desc: "The holo of a picture whose card you pulled moves under the mouse. Without it, it just shines.",
   },
   cards: {
     label: "Pin, NEW badge and corners",
@@ -3136,41 +3181,5 @@ function FxGroupList({ mainOn }: { mainOn: boolean }) {
         </div>
       )}
     </div>
-  );
-}
-
-function Toggle({
-  checked,
-  onChange,
-  disabled,
-  title,
-}: {
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  disabled?: boolean;
-  title?: string;
-}) {
-  const accent = useAccent();
-  return (
-    <button
-      role="switch"
-      aria-checked={checked}
-      disabled={disabled}
-      title={title}
-      onClick={() => onChange(!checked)}
-      className={cn(
-        // cyberpunk styles these as power cells with a bolt knob (index.css)
-        "micoll-switch relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors",
-        checked ? toggleOnClass(accent) : "bg-zinc-700",
-        disabled && "cursor-not-allowed opacity-40",
-      )}
-    >
-      <span
-        className={cn(
-          "micoll-switch-knob inline-block h-5 w-5 transform rounded-full bg-white transition-transform",
-          checked ? "translate-x-5" : "translate-x-0.5",
-        )}
-      />
-    </button>
   );
 }

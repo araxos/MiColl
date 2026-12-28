@@ -15,6 +15,7 @@ feature that needs them.
 | [LaMa](https://github.com/advimman/lama) (ONNX export by [Carve](https://huggingface.co/Carve/LaMa-ONNX)) | Object remover in the editor | Apache-2.0 |
 | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (`realesr-general-x4v3`) | Upscaling | BSD-3-Clause, Copyright (c) 2021 Xintao Wang |
 | [IS-Net / DIS](https://github.com/xuebinqin/DIS) (`isnet-general-use`, via [rembg](https://github.com/danielgatis/rembg)) | Background removal | Code: Apache-2.0 |
+| [Depth Anything V2 Small](https://github.com/DepthAnything/Depth-Anything-V2) (via [onnx-community](https://huggingface.co/onnx-community/depth-anything-v2-small)) | Depth for the Holo view | Apache-2.0 |
 
 The IS-Net weights come without a license statement of their own. They were trained on
 the DIS5K dataset, which is for non-commercial use only.

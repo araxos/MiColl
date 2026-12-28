@@ -105,6 +105,11 @@ import { save, open } from "@tauri-apps/plugin-dialog";
 import { SharePhoneModal } from "@/components/SharePhoneModal";
 import { ShareSheet, type ShareRequest } from "@/components/ShareSheet";
 import { MegaUploadModal } from "@/components/MegaUploadModal";
+import { HoloMenu } from "@/components/HoloMenu";
+import { HoloCover } from "@/components/HoloCover";
+import { HoloIcon, HoloPicture } from "@/components/HoloPicture";
+import { holoCardsOn, useHoloCards, useShine } from "@/lib/holoCards";
+import { useHoloModels } from "@/lib/useHoloModels";
 import { MovePicker } from "@/components/MovePicker";
 import { destReward, type MoveDest } from "@/lib/moveDest";
 import { CoverCropModal } from "@/components/CoverCropModal";
@@ -130,6 +135,7 @@ import { RenameDialog, type RenameTarget } from "@/components/RenameDialog";
 import { ImageEditor } from "@/components/ImageEditor";
 import { openInNewWindow } from "@/lib/popout";
 import { useSlideshowMenu } from "@/components/AddToSlideshow";
+import { useWishItem } from "@/lib/wishes";
 import { DASHBOARD_SHAPE, useTileShapeFor, type TileScope } from "@/lib/tileShape";
 import { useCardSize } from "@/lib/useCardSize";
 import { getViewerStartsInGrid } from "@/lib/viewerStart";
@@ -294,6 +300,13 @@ function webviewPng(url: string): Promise<Blob | null> {
     img.src = url;
   });
 }
+
+/** Holo was on in the last viewer (until MiColl closes). */
+let holoWasOn = false;
+/** It was said that a picture without its card only gets a preview (once per start). */
+let holoHintGiven = false;
+/** How long that preview stays: the light runs over it once. */
+const HOLO_PREVIEW_MS = 1400;
 
 export function ImageViewer({
   items: rawItems,
@@ -620,6 +633,7 @@ export function ImageViewer({
   const stageIdRef = useRef<string | null>(null);
   const { openMenu, reveal, openExternally, requestDelete, showToast } = useActions();
   const slideshowMenu = useSlideshowMenu();
+  const wishItem = useWishItem();
   const { refresh, findArtist } = useData();
 
   // "Wallpaper favourites" on for this artist (local so the menu label flips right away)
@@ -1101,6 +1115,9 @@ export function ImageViewer({
         if ((e.key === "Home" || e.key === "End") && !mod && !e.altKey) {
           e.preventDefault();
           goEdge(e.key === "End");
+        } else if (e.key.toLowerCase() === "h" && !mod && !e.altKey && !e.shiftKey) {
+          e.preventDefault();
+          if (!e.repeat) act.holo();
         } else if (e.key.toLowerCase() === "f" && !mod && !e.altKey && !e.shiftKey) {
           e.preventDefault();
           act.favorite();
@@ -1239,6 +1256,60 @@ export function ImageViewer({
   const curDisplayPath = curVer
     ? activeVersion?.filePath ?? current.path ?? current.displayPath
     : current.displayPath ?? current.path;
+  // holo: the background as the foil of a trading card (HoloPicture). A picture whose card
+  // was pulled keeps it, from one picture to the next, until it's turned off or MiColl
+  // closes. The others only show it for a moment.
+  const holoCard = useShine(curDisplayPath, current.path);
+  const holoCards = useHoloCards();
+  const holoStays = !!holoCard;
+  const [holo, setHoloState] = useState(holoWasOn);
+  const [holoBusy, setHoloBusy] = useState(false);
+  // the picture (its id) that shows its preview right now
+  const [holoPreview, setHoloPreview] = useState<string | null>(null);
+  const holoTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(holoTimer.current), [current.id]);
+  const previewing = holoPreview === current.id && !holoStays;
+  const [holoMenu, setHoloMenu] = useState<{ x: number; y: number } | null>(null);
+  const closeHoloMenu = useCallback(() => setHoloMenu(null), []);
+  const holoModels = useHoloModels();
+  const setHolo = (on: boolean) => {
+    holoWasOn = on;
+    setHoloState(on);
+  };
+  const holoFailed = (e: unknown) =>
+    showToast({ tone: "error", title: t("Couldn’t make the holo"), problem: String(e) });
+  const endPreview = () => {
+    window.clearTimeout(holoTimer.current);
+    setHoloPreview(null);
+  };
+  const toggleHolo = async () => {
+    if (holoStays && holo) return setHolo(false);
+    if (previewing) return endPreview();
+    if (holoModels.loading != null) return;
+    try {
+      if (!(await holoModels.ensure())) return;
+      if (holoStays) setHolo(true);
+      else setHoloPreview(current.id);
+      await holoModels.offerDepth();
+    } catch (e) {
+      holoFailed(e);
+    }
+  };
+  /** The holo is drawn: a preview's time starts now. */
+  const holoShown = () => {
+    if (!previewing) return;
+    window.clearTimeout(holoTimer.current);
+    holoTimer.current = window.setTimeout(() => {
+      setHoloPreview(null);
+      if (holoHintGiven) return;
+      holoHintGiven = true;
+      showToast({
+        tone: "success",
+        title: t("That was only a preview"),
+        detail: t("Pull this picture’s card from a pack and it stays a holo."),
+      });
+    }, HOLO_PREVIEW_MS);
+  };
   const versionCount = curVer?.versions.length ?? current.versionCount ?? 0;
   /** The picture a tile shows: its active version (as loaded, else the snapshot's). */
   const tilePath = (it: ViewerItem) => {
@@ -1429,8 +1500,11 @@ export function ImageViewer({
   const isArchive = current.kind === "archive";
 
   // what F, Ctrl+C and Delete do (the key handler above reads it, this changes every render)
-  const keyActRef = useRef({ favorite: () => {}, copy: () => {}, remove: () => {} });
+  const keyActRef = useRef({ favorite: () => {}, copy: () => {}, remove: () => {}, holo: () => {} });
   keyActRef.current = {
+    holo: () => {
+      if (canHolo && !gridOn) void toggleHolo();
+    },
     favorite: () => {
       const p = current.path;
       if (!p || !isTauri()) return;
@@ -1688,6 +1762,11 @@ export function ImageViewer({
   const displaySrc = isVideo || isArchive ? "" : urlFor(current) ?? "";
   const slide = anim === "slide";
   const fade = anim === "fade";
+  // (a GIF would stand still under the drawing)
+  const canHolo =
+    holoCards && !isVideo && !isArchive && !!displaySrc && !!curDisplayPath && isTauri() && !/\.gif$/i.test(curDisplayPath);
+  // zoomed in far it's about the picture itself
+  const holoOn = ((holo && holoStays) || previewing) && view.scale <= 2;
 
   /** The three transitions as a menu, current one checked. */
   const ANIM_MENU: MenuItem[] = (["slide", "fade", "cut"] as Anim[]).map((a) => ({
@@ -1960,6 +2039,7 @@ export function ImageViewer({
         },
       });
     }
+    if (tStill) menu.push(...wishItem(targetDisplay, target.path));
     // user collections, in a submenu
     if (target.path && isTauri() && collections.length > 0) {
       const path = target.path;
@@ -2190,6 +2270,32 @@ export function ImageViewer({
               <Wand2 className="h-5 w-5" />
             </ViewerBtn>
           )}
+          {!gridOn && canHolo && (
+            <ViewerBtn
+              onClick={() => void toggleHolo()}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                const r = e.currentTarget.getBoundingClientRect();
+                setHoloMenu({ x: r.left + r.width / 2, y: r.bottom - 6 });
+              }}
+              title={
+                holoModels.loading != null
+                  ? tf("Downloading… {pct}%", { pct: holoModels.loading })
+                  : !holoStays
+                    ? t("Holo preview (H) — it stays once you pulled this picture’s card")
+                    : holo
+                      ? t("Holo (H) — right-click: foil and strength")
+                      : t("Holo — the background shines like a trading card (H)")
+              }
+              active={(holo && holoStays) || previewing}
+            >
+              {holoModels.loading != null || (holoOn && holoBusy) ? (
+                <Loader2 className="h-5 w-5 animate-spin" />
+              ) : (
+                <HoloIcon className="h-5 w-5" />
+              )}
+            </ViewerBtn>
+          )}
           {!gridOn && !isVideo && !isArchive && current.path && isTauri() && versionCount > 0 && (
             <div className="relative">
               <ViewerBtn
@@ -2404,6 +2510,7 @@ export function ImageViewer({
                       title={it.name ?? it.title}
                       // same hooks as the filmstrip so the premium themes style the marked
                       // tile
+                      data-holo-tile=""
                       data-sel={selectMode && isSel ? "" : undefined}
                       data-current={i === index && !selectMode ? "" : undefined}
                       className={cn(
@@ -2416,6 +2523,7 @@ export function ImageViewer({
                       )}
                     >
                       <Cover path={tilePath(it)} seed={it.title} size={256} rounded="rounded-none" />
+                      <HoloCover path={tilePath(it)} />
                       {it.kind === "video" && (
                         <span className="pointer-events-none absolute inset-0 grid place-items-center">
                           <PlayCircle className="h-7 w-7 text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]" />
@@ -2534,7 +2642,7 @@ export function ImageViewer({
                   title={current.title}
                   keys={!gridOn && !showHelp && !editing}
                   // nothing hides under the mouse or an open menu / panel
-                  hold={onBars || showHelp || details || versOpen || !!ssMenu}
+                  hold={onBars || showHelp || details || versOpen || !!ssMenu || !!holoMenu}
                   onHiddenChange={setVidHidden}
                   onScreenChange={setVidScreen}
                   viewerOptions
@@ -2610,6 +2718,7 @@ export function ImageViewer({
                 )}
               </div>
             ) : displaySrc ? (
+              <>
               <img
                 src={displaySrc}
                 data-viewer-frame={current.id}
@@ -2640,6 +2749,26 @@ export function ImageViewer({
                 // or it flashes the broken-image icon with its name while sliding out
                 className="max-h-full max-w-full select-none rounded-lg object-contain shadow-2xl [&:not([src])]:invisible"
               />
+              {canHolo && curDisplayPath && (
+                <HoloPicture
+                  key={`${current.id}|${displaySrc}|${holoModels.depth}`}
+                  path={curDisplayPath}
+                  depth={holoModels.depth}
+                  on={holoOn}
+                  preview={previewing}
+                  card={holoCard?.foil}
+                  view={view}
+                  dragging={dragging}
+                  onBusy={setHoloBusy}
+                  onShown={holoShown}
+                  onFail={(e) => {
+                    setHolo(false);
+                    endPreview();
+                    holoFailed(e);
+                  }}
+                />
+              )}
+              </>
             ) : (
               <div
                 className="h-[60vh] w-[42vh] max-w-full rounded-lg"
@@ -2808,6 +2937,24 @@ export function ImageViewer({
         )}
       </AnimatePresence>
 
+      {holoMenu && (
+        <HoloMenu
+          {...holoMenu}
+          card={holoCard}
+          onClose={closeHoloMenu}
+          onAddDepth={
+            holoOn && !holoModels.depth && holoModels.loading == null
+              ? () => {
+                  closeHoloMenu();
+                  void holoModels.offerDepth(true).catch(holoFailed);
+                }
+              : undefined
+          }
+        />
+      )}
+
+      {holoModels.dialog}
+
       <AnimatePresence>
         {showHelp && <ShortcutHelp isVideo={isVideo} onClose={() => setShowHelp(false)} />}
       </AnimatePresence>
@@ -2870,7 +3017,7 @@ export function ImageViewer({
             shapeLabel={coverCrop.shapeLabel}
             onCancel={() => setCoverCrop(null)}
             onConfirm={async (b64) => {
-              const coverPath = await saveCoverCrop(b64);
+              const coverPath = await saveCoverCrop(b64, coverCrop.path);
               await coverCrop.set(coverPath);
               await refresh();
               setCoverCrop(null);
@@ -3348,6 +3495,7 @@ function ShortcutHelp({ isVideo, onClose }: { isVideo: boolean; onClose: () => v
     [t("Ctrl + C"), t("Copy the picture")],
     [t("Del"), t("Delete (with a selection: the selection)")],
     [t("Ctrl + A"), t("Select all (while Select photos is on)")],
+    ...(holoCardsOn() ? ([["H", t("Holo on / off")]] as [string, string][]) : []),
     ["G", t("Overview — all files as tiles")],
     ["?", t("Toggle this help")],
     ["Esc", t("Close help, then the viewer")],

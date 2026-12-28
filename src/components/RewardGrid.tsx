@@ -25,6 +25,7 @@ import { BulkVersionsDialog } from "@/components/BulkVersionsDialog";
 import { useData } from "@/store";
 import { useActions } from "@/actions";
 import { useSlideshowMenu } from "@/components/AddToSlideshow";
+import { useWishItem } from "@/lib/wishes";
 import { KEEP_FOLDERS_KEY, folderPathOf, setRewardCover, exportFiles, createReward, createMissingReward, importWishCover, moveRewards, mergeRewards, setWallpaperSlideshow, getSetting, setSetting, sdAvailable, sdMark, sdBackupDrop, setRewardCollabs, setRewardsExtra, setRewardsPartial, setRewardsTier, setRewardsAccess, setRewardNotes, setRewardsCardNote, CARD_NOTE_MAX, changeRewardsTags, rewardVersionCount, deleteRewardVersions, bulkVersionsPlan, bulkVersionsAdd, type BulkVersionPlan, type MoveProgress, type SdMode } from "@/api/library";
 import { isTauri } from "@/lib/tauri";
 import { useCardSize } from "@/lib/useCardSize";
@@ -163,6 +164,7 @@ export function RewardGrid({
     fillRewardInteractive,
   } = useActions();
   const slideshowMenu = useSlideshowMenu();
+  const wishItem = useWishItem();
   const navigate = useNavigate();
   // small buttons use the theme's control style (not grey zinc)
   const { control, controlOn } = useDialogTheme();
@@ -1005,6 +1007,7 @@ export function RewardGrid({
             slideshowMenu(imgPaths),
           ]
         : []),
+      ...wishItem(r.cover),
       // only when there's a custom cover
       ...(r.coverCustom
         ? [

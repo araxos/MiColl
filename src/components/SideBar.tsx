@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { HoloIcon } from "@/components/HoloPicture";
 import { Gift, GripVertical, LayoutDashboard, NotebookPen, Settings, Tags, Trophy, Wallpaper } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { AppLogo } from "@/components/AppLogo";
@@ -8,10 +9,12 @@ import { useReturnToDashboard } from "@/lib/nav";
 import { scrollPageToTop } from "@/lib/pageScroll";
 import {
   moveDockPage,
+  setDockCards,
   setDockNotes,
   setDockTags,
   setDockWallpapers,
   setSidebarText,
+  useDockCards,
   useDockNotes,
   useDockOrder,
   useDockTags,
@@ -25,6 +28,7 @@ import { setWishlistButton, useWishlistButton } from "@/lib/wishlistButton";
 import { setAchievementsOn, useAchievementsOn, useFreshCoins } from "@/lib/achievements";
 import { setGraveyardButton, setGraveyardMode, useGraveyardButton, useGraveyardMode } from "@/lib/graveyard";
 import { GraveyardIcon } from "@/lib/graveyardIcon";
+import { useCardsStatus, useHoloCards } from "@/lib/holoCards";
 import { useSafeMode } from "@/lib/safeMode";
 import { isTauri } from "@/lib/tauri";
 import { toggleOnClass, useAccent } from "@/lib/theme";
@@ -32,7 +36,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * The Dock: the bar on the left of every page: the logo (hides it), the app's main pages
- * (Dashboard, Wallpaper Hub, Tags, Notes, Achievements), the wishlist and the graveyard, and
+ * (Dashboard, Wallpaper Hub, Tags, Holo cards, Notes, Achievements), the wishlist and the graveyard, and
  * the bar's own settings at the bottom. With the mouse on the page buttons it opens over the
  * page with their names (if they're on); the top bar stays uncovered. The theme looks are
  * in index.css (.side-*).
@@ -72,6 +76,8 @@ function SideSettings() {
   const text = useSidebarText();
   const wallpapers = useDockWallpapers();
   const tags = useDockTags();
+  const cards = useDockCards();
+  const holoCards = useHoloCards();
   const notes = useDockNotes();
   const achievements = useAchievementsOn();
   const wishlist = useWishlistButton();
@@ -86,6 +92,7 @@ function SideSettings() {
     dashboard: { label: t("Dashboard") },
     wallpapers: { label: t("Wallpaper Hub"), checked: wallpapers, onChange: setDockWallpapers },
     tags: { label: t("Tags"), checked: tags, onChange: setDockTags },
+    cards: { label: t("Holo cards"), checked: cards, onChange: setDockCards },
     notes: { label: t("Notes"), checked: notes, onChange: setDockNotes },
     // off: no page and no messages, counting goes on
     achievements: { label: t("Achievements"), checked: achievements, onChange: setAchievementsOn },
@@ -139,7 +146,7 @@ function SideSettings() {
               <p className="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide opacity-60">
                 {t("Show in the bar")}
               </p>
-              {order.map((id) => (
+              {order.filter((id) => id !== "cards" || holoCards).map((id) => (
                 <div
                   key={id}
                   data-reorder="dock-pages"
@@ -274,6 +281,10 @@ function PageList({ onPick }: { onPick?: () => void }) {
   const safe = useSafeMode();
   const showWallpapers = useDockWallpapers();
   const showTags = useDockTags() && !safe;
+  const showCards = [useDockCards(), useHoloCards(), !safe].every(Boolean);
+  const cards = useCardsStatus();
+  const packs = (cards?.packs ?? 0) + (cards?.pending.length ?? 0);
+  const pressed = !!cards?.press.ready;
   const showNotes = useDockNotes();
   const order = useDockOrder();
   const showAchievements = useAchievementsOn();
@@ -287,10 +298,11 @@ function PageList({ onPick }: { onPick?: () => void }) {
   const onAchievements = pathname.startsWith("/achievements");
   const onWishlist = pathname.startsWith("/wishlist");
   const onTags = pathname.startsWith("/tags");
+  const onCards = pathname.startsWith("/cards");
   // the graveyard is the dashboard in another mode, lit only there
   const graveyardLit = graveyardMode && pathname === "/";
   // the pages next to the dashboard; Dashboard from one of them goes back to where it was
-  const aside = onWallpapers || onTags || onNotes || onAchievements || onWishlist;
+  const aside = onWallpapers || onTags || onCards || onNotes || onAchievements || onWishlist;
 
   // a hidden page is left out
   const all: Record<DockPage, Page | false> = {
@@ -311,6 +323,8 @@ function PageList({ onPick }: { onPick?: () => void }) {
     },
     // rewards by tag, across creators
     tags: showTags && { path: "/tags", Icon: Tags, title: t("Tags"), here: onTags },
+    // packs with the pictures' holo cards
+    cards: showCards && { path: "/cards", Icon: HoloIcon as typeof Gift, title: t("Holo cards"), here: onCards },
     notes: showNotes && { path: "/notes", Icon: NotebookPen, title: t("Notes"), here: onNotes },
     achievements: showAchievements && {
       path: "/achievements",
@@ -359,6 +373,11 @@ function PageList({ onPick }: { onPick?: () => void }) {
         >
           <span className="relative shrink-0">
             <Icon className="h-[18px] w-[18px]" />
+            {path === "/cards" && (packs > 0 || pressed) && (
+              <span title={pressed ? t("A pack is ready in the pack press") : t("Packs to open")} className="conn-dot-hit" style={{ top: -6, right: -7 }}>
+                <span className="conn-dot" />
+              </span>
+            )}
             {path === "/achievements" && freshCoins > 0 && (
               <span title={t("New coins")} className="conn-dot-hit" style={{ top: -6, right: -7 }}>
                 <span className="conn-dot" />

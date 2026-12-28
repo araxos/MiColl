@@ -1,0 +1,179 @@
+/* The bar to the next wish card (WishMeter.tsx), one look per theme. The fill ends in a
+   small light, --tip; a wish that came lights up the whole bar once. */
+.wish-meter {
+  --fill: linear-gradient(90deg, var(--color-brand-700), var(--color-brand-500) 55%, var(--color-accent2-400));
+  --tip: var(--color-accent2-300);
+  --track: rgba(255, 255, 255, 0.09);
+  --glow: var(--color-brand-500);
+  --glow-2: var(--color-accent2-400);
+}
+.wish-bar {
+  position: relative;
+  border-radius: 999px;
+  background: var(--track);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+.wish-bar-fill {
+  position: relative;
+  height: 100%;
+  min-width: 0.5rem;
+  border-radius: inherit;
+  background: var(--fill);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: width 0.9s cubic-bezier(0.22, 0.8, 0.3, 1);
+}
+.wish-bar-fill[data-empty] {
+  min-width: 0;
+}
+.wish-bar-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  height: 100%;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  background: var(--tip);
+  box-shadow: 0 0 10px 1px var(--tip);
+  transition: opacity 0.3s;
+}
+.wish-bar-fill[data-empty]::after {
+  opacity: 0;
+}
+html[data-animations="off"] .wish-bar-fill {
+  transition: none;
+}
+
+html[data-accent="iridescent"] .wish-meter {
+  --fill: linear-gradient(90deg, #8fd8ff, #b9a5ff 38%, #ffb3e2 70%, #fff0cf);
+  --tip: #fff8ea;
+  --track: rgba(255, 255, 255, 0.14);
+  --glow: #b9a5ff;
+  --glow-2: #ffb3e2;
+}
+html[data-accent="sakura"] .wish-meter {
+  --fill: linear-gradient(90deg, #a93a6c, #ec7fb2 55%, #ffd3e6);
+  --tip: #fff1f7;
+  --track: rgba(249, 168, 212, 0.14);
+  --glow: #ec7fb2;
+  --glow-2: #ffc4dd;
+}
+html[data-accent="corruptruby"] .wish-meter {
+  --fill: linear-gradient(90deg, #3d0416, #b30c45 45%, #ff1464 78%, #ff8a5c);
+  --tip: #ffe3c2;
+  --track: rgba(255, 122, 168, 0.13);
+  --glow: #ff1464;
+  --glow-2: #ff8a5c;
+}
+html[data-accent="corruptruby"] .wish-bar-fill {
+  box-shadow: 0 0 8px rgba(255, 20, 100, 0.2);
+}
+html[data-accent="cyberpunk"] .wish-meter {
+  --fill: #fcee0a;
+  --tip: #00e5ff;
+  --track: rgba(0, 229, 255, 0.13);
+  --glow: #fcee0a;
+  --glow-2: #00e5ff;
+}
+html[data-accent="cyberpunk"] :is(.wish-bar, .wish-bar-fill, .wish-bar-fill::after) {
+  border-radius: 0;
+}
+html[data-accent="cyberpunk"] .wish-bar {
+  box-shadow: 0 0 0 1px rgba(0, 229, 255, 0.28);
+}
+html[data-accent="cyberpunk"] .wish-bar-fill {
+  box-shadow: none;
+}
+html[data-accent="cyberpunk"] .wish-bar-fill::after {
+  aspect-ratio: auto;
+  width: 4px;
+}
+
+/* the chance goes up: the bar glows a little, near the sure card strongly */
+.wish-bar-fill::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 12px 1px var(--glow);
+  opacity: 0;
+  transition: opacity 0.9s;
+}
+.wish-meter[data-glow] .wish-bar-fill::before {
+  opacity: 0.85;
+}
+.wish-meter[data-glow="hot"] .wish-bar-fill::before {
+  box-shadow:
+    0 0 7px 1px var(--glow-2),
+    0 0 26px 6px var(--glow);
+  opacity: 1;
+}
+.wish-meter[data-glow="hot"] .wish-bar-fill::after {
+  box-shadow: 0 0 16px 4px var(--tip);
+}
+html:not([data-animations="off"], [data-fx-idle="1"]) .wish-meter[data-glow="hot"] .wish-bar-fill::before {
+  animation: wish-hot 2.4s ease-in-out infinite;
+}
+@keyframes wish-hot {
+  50% {
+    opacity: 0.6;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wish-bar-fill::before {
+    animation: none !important;
+  }
+}
+
+/* too few wishes: it stands still */
+.wish-meter--off .wish-bar-fill {
+  filter: saturate(0.25) brightness(0.7);
+}
+.wish-meter--off .wish-bar-fill::after {
+  box-shadow: none;
+}
+.wish-meter-off {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e4e4e7;
+}
+html[data-accent="cyberpunk"] .wish-meter-off {
+  border-radius: 0;
+  background: rgba(0, 229, 255, 0.16);
+  color: #a5f3fc;
+}
+
+/* a wish came */
+.wish-meter[data-hit] .wish-bar::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  background: var(--fill);
+  box-shadow: 0 0 22px 2px var(--tip);
+  animation: wish-came 1.5s ease-out both;
+}
+@keyframes wish-came {
+  0% {
+    opacity: 0;
+  }
+  14% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* in the pack window the words come slowly, once the bar is up there */
+.wish-meter-words {
+  transition: opacity 1.3s ease 0.55s;
+}
+.wish-meter-words--mute {
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+html[data-animations="off"] .wish-meter-words {
+  transition: none;
+}

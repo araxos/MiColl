@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { useT, useTf, useTp } from "@/lib/i18n";
 import { useAccent } from "@/lib/theme";
 import { Cover } from "@/components/Cover";
+import { HoloCover } from "@/components/HoloCover";
 import { SdBadge, rewardSdState, rewardSdTitle } from "@/components/SdBadge";
 import { FileCountChip } from "@/components/FileCountChip";
 import { tierLabel } from "@/lib/tier";
@@ -128,7 +129,10 @@ export function RewardSlot({
                   "opacity-55 saturate-[.45] group-hover:opacity-90 group-hover:saturate-100",
               )}
             >
-              <Cover path={coverPath} seed={reward.title} size={400} rounded="rounded-none" />
+              <div className="relative h-full w-full">
+                <Cover path={coverPath} seed={reward.title} size={400} rounded="rounded-none" />
+                <HoloCover path={coverPath} />
+              </div>
             </div>
             {borrowed && (
               // color tint so it reads as "not yours" on every background

@@ -28,6 +28,8 @@ import {
   Star,
   Eraser,
   Moon,
+  Pickaxe,
+  createLucideIcon,
   Popcorn,
   Undo2,
   Users,
@@ -42,7 +44,7 @@ import { queuePrefsSync } from "@/lib/prefs";
 
 /** Each coin's row name and what it counts (English keys for t()). */
 export const COIN_TEXT: Record<string, { title: string; what: string }> = {
-  micollector: { title: "MiCollector", what: "Bring all 12 main rows to Holo" },
+  micollector: { title: "MiCollector", what: "Bring all main rows to Holo" },
   wallpaper: { title: "Wallpaper", what: "Expand pictures in the editor" },
   art: { title: "Art", what: "Save edits as versions" },
   eraser: { title: "Eraser", what: "Remove objects in the editor" },
@@ -56,6 +58,8 @@ export const COIN_TEXT: Record<string, { title: string; what: string }> = {
   loyalty: { title: "Loyalty", what: "Days you opened MiColl" },
   cover: { title: "Cover", what: "Rewards with a cover you picked" },
   templates: { title: "Templates", what: "Templates applied to creators" },
+  packs: { title: "Booster packs", what: "Booster packs you opened" },
+  gold: { title: "Gold", what: "Cards that have the gold foil" },
   misd: { title: "MiSD", what: "Moved or backed up to your MiSD disk" },
   phone: { title: "Phone", what: "Files sent to your phone" },
   dream: { title: "Dream", what: "Hours the screen saver ran" },
@@ -84,7 +88,16 @@ export const NAME_IS_TITLE = new Set([
   "structure",
 ]);
 
+/** A booster pack: teeth at both ends, the seam and a star. */
+const BoosterPack = createLucideIcon("BoosterPack", [
+  ["path", { d: "M6 4.5 7.5 3 9 4.5 10.5 3 12 4.5 13.5 3 15 4.5 16.5 3 18 4.5v15L16.5 21 15 19.5 13.5 21 12 19.5 10.5 21 9 19.5 7.5 21 6 19.5Z", key: "bag" }],
+  ["path", { d: "M6 7.5h12", key: "seam" }],
+  ["path", { d: "m12 10.3 1 2.2 2.2 1-2.2 1-1 2.2-1-2.2-2.2-1 2.2-1Z", key: "star" }],
+]);
+
 const ICONS: Record<string, LucideIcon> = {
+  BoosterPack,
+  Pickaxe,
   Crown,
   Expand,
   Palette,
@@ -118,6 +131,9 @@ const ICONS: Record<string, LucideIcon> = {
 export function coinIcon(name: string): LucideIcon {
   return ICONS[name] ?? Trophy;
 }
+
+/** The booster packs a reached tier brings (achievements.rs, packs_for). */
+export const packsFor = (tier: number, tiers: number) => (tier >= tiers ? 5 : tier);
 
 /** The metals, tier 1…4. */
 export const METALS = ["Bronze", "Silver", "Gold", "Holo"] as const;

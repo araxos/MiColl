@@ -46,7 +46,7 @@ export function useUpNavigate() {
 }
 
 /**
- * From the Wallpaper Hub (or Tags, Notes, Achievements, the wishlist) back to where the dashboard side was left (grid, creator,
+ * From the Wallpaper Hub (or Tags, Holo cards, Notes, Achievements, the wishlist) back to where the dashboard side was left (grid, creator,
  * month...). Goes back to that entry, so its scroll and its own back button still work.
  * Settings doesn't count, the page before it does.
  */
@@ -58,7 +58,7 @@ export function useReturnToDashboard() {
       const path = pathByIdx.get(i);
       // not known (the window was reloaded)
       if (path == null) break;
-      if (["/wallpapers", "/tags", "/notes", "/achievements", "/wishlist", "/settings"].some((p) => path.startsWith(p))) continue;
+      if (["/wallpapers", "/tags", "/cards", "/notes", "/achievements", "/wishlist", "/settings"].some((p) => path.startsWith(p))) continue;
       navigate(i - idx);
       return;
     }

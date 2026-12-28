@@ -15,6 +15,7 @@ import {
 } from "@/api/library";
 import { useSfwMode } from "@/lib/contentMode";
 import { useDialogTheme } from "@/lib/dialogTheme";
+import { useHoloCards } from "@/lib/holoCards";
 import { useT, useTf } from "@/lib/i18n";
 import { useSafeMode } from "@/lib/safeMode";
 import { isTauri } from "@/lib/tauri";
@@ -38,6 +39,7 @@ export function AchievementsPage({ onLock }: { onLock?: () => void }) {
   const safe = useSafeMode();
   const { showToast } = useActions();
   const on = useAchievementsOn();
+  const holoCards = useHoloCards() && !safe;
   // the last overview at once (no empty page while the library is counted), fresh after
   const [data, setData] = useState<AchievementsOverview | null>(cachedAchievements);
   // the first visit shows what was already reached (once: it's marked seen at once)
@@ -86,7 +88,7 @@ export function AchievementsPage({ onLock }: { onLock?: () => void }) {
   const crown = of("crown")[0];
   const main = of("main");
   const holo = main.filter((c) => c.tier >= c.tiers).length;
-  // every tier counts as a coin: 12 + 6 rows of four, the secret ones and the crown one
+  // every tier counts as a coin: the rows of four, the gold one, the secret ones and the crown
   const total = coins.reduce((n, c) => n + c.tiers, 0);
   const have = coins.reduce((n, c) => n + c.tier, 0);
   // Devotion's creator, not when it's nsfw in SFW or safe mode
@@ -98,9 +100,9 @@ export function AchievementsPage({ onLock }: { onLock?: () => void }) {
         <h2 className="ach-heading text-base font-semibold">{title}</h2>
         <span className="ach-sub text-xs">{sub}</span>
       </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] justify-items-center gap-x-4 gap-y-7">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] justify-items-center gap-x-4 gap-y-7">
         {list.map((c) => (
-          <Coin key={c.id} coin={c} creator={c.id === "devotion" ? creator : null} onSeen={() => seen(c.id)} />
+          <Coin key={c.id} coin={c} creator={c.id === "devotion" ? creator : null} packs={holoCards} onSeen={() => seen(c.id)} />
         ))}
       </div>
     </section>
@@ -117,10 +119,11 @@ export function AchievementsPage({ onLock }: { onLock?: () => void }) {
             <Coin coin={crown} size="lg" bare onSeen={() => seen(crown.id)} />
             <div className="min-w-[14rem] flex-1 space-y-2">
               <p className="ach-heading text-lg font-semibold">MiCollector</p>
-              <p className="ach-sub text-sm">{t("Bring all 12 main rows to Holo.")}</p>
+              <p className="ach-sub text-sm">{t("Bring all main rows to Holo.")}</p>
               <p className="ach-sub text-sm tabular-nums">
                 {tf("{n} of {m} rows on Holo", { n: holo, m: main.length })}
               </p>
+              {holoCards && <p className="ach-sub text-sm">{t("Every tier brings booster packs: Bronze 1, Silver 2, Gold 3 and the last one 5.")}</p>}
               {/* what the MiCollector does is still open: a placeholder until then */}
               {crown.tier > 0 && <p className={cn("text-sm font-medium", dlg.accentText)}>{t("Your reward is coming soon.")}</p>}
             </div>

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { CoinState } from "@/api/library";
-import { COIN_TEXT, METALS, NAME_IS_TITLE, coinIcon, formatValue, metalOf } from "@/lib/achievements";
-import { useLanguage, useT, useTf } from "@/lib/i18n";
+import { COIN_TEXT, METALS, NAME_IS_TITLE, coinIcon, formatValue, metalOf, packsFor } from "@/lib/achievements";
+import { useLanguage, useT, useTf, useTp } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /**
@@ -17,6 +17,7 @@ export function Coin({
   /** shown on the back of Devotion (null: hidden in SFW and safe mode) */
   creator,
   bare,
+  packs,
   onSeen,
 }: {
   coin: CoinState;
@@ -24,14 +25,18 @@ export function Coin({
   creator?: string | null;
   /** only the coin, no words under it */
   bare?: boolean;
+  /** with the booster packs its tiers bring */
+  packs?: boolean;
   /** the mouse came onto a NEW coin (its badge goes) */
   onSeen?: () => void;
 }) {
   const t = useT();
   const tf = useTf();
+  const tp = useTp();
   const lang = useLanguage();
   const [turned, setTurned] = useState(false);
   const Icon = coinIcon(coin.icon);
+  const PackIcon = coinIcon("BoosterPack");
   const metal = metalOf(coin.tier, coin.tiers);
   const hidden = coin.group === "secret" && coin.tier === 0;
   const maxed = coin.tier >= coin.tiers;
@@ -130,6 +135,21 @@ export function Coin({
           </p>
           {!hidden && <p className="ach-what mt-1 text-[11px] leading-snug">{t(text.what)}</p>}
           {!hidden && !maxed && <p className="ach-count mt-0.5 text-[11px] tabular-nums">{count}</p>}
+          {packs && !hidden && (
+            <p className="ach-packs mt-1.5 flex items-center justify-center gap-1 text-[11px] font-semibold tabular-nums">
+              <PackIcon className="mr-0.5 h-3.5 w-3.5 opacity-70" />
+              {coin.needs.map((_, i) => (
+                <span
+                  key={i}
+                  data-metal={metalOf(i + 1, coin.tiers)}
+                  data-have={i < coin.tier ? "" : undefined}
+                  title={`${t(coin.tiers === 1 ? "Holo" : METALS[i])}: ${tp("+{n} booster packs", packsFor(i + 1, coin.tiers))}`}
+                >
+                  {packsFor(i + 1, coin.tiers)}
+                </span>
+              ))}
+            </p>
+          )}
         </div>
       )}
     </div>

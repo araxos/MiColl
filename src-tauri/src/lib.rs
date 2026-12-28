@@ -6,6 +6,8 @@ mod audio;
 mod awake;
 mod bridge;
 mod busy;
+mod cards;
+mod crops;
 mod crypto;
 mod db;
 mod dup;
@@ -23,6 +25,7 @@ mod screensaver;
 mod sd;
 mod signing;
 mod single_instance;
+mod snapshot;
 mod space;
 mod template;
 mod thumbs;
@@ -38,6 +41,8 @@ mod wm_single;
 mod history;
 mod inbox;
 mod lockscreen;
+mod luck;
+mod press;
 mod notes;
 mod shape;
 mod siteicon;
@@ -745,7 +750,9 @@ fn sweep_orphan_covers(conn: &rusqlite::Connection, dir: &std::path::Path) {
         let is_ours = path.is_file()
             && e.file_name().to_str().is_some_and(|n| n.starts_with("cover_"));
         if is_ours && !used.contains(&path.to_string_lossy().replace('/', "\\").to_lowercase()) {
-            let _ = std::fs::remove_file(&path);
+            if std::fs::remove_file(&path).is_ok() {
+                crops::forget(conn, &e.file_name().to_string_lossy());
+            }
         }
     }
 }
@@ -5856,9 +5863,16 @@ fn commit_import(
         .map(|r| r.artist.clone())
         .collect();
     let rewards = free_import_names(&conn, rewards)?;
-    let summary = indexer::commit(&conn, &rewards, open_as_cards).map_err(map_err)?;
-    // an import is on purpose, so everything gets the "new" badge (also known folders)
     let folders: Vec<String> = rewards.iter().map(|r| r.folder.clone()).collect();
+    // what's in the library already brings no luck (an import never fails over it)
+    if let Err(e) = luck::before_import(&conn, &folders) {
+        elog!("micoll: noting the library's pictures skipped: {e}");
+    }
+    let summary = indexer::commit(&conn, &rewards, open_as_cards).map_err(map_err)?;
+    if let Err(e) = luck::imported(&conn, &folders, luck::now()) {
+        elog!("micoll: noting the import for its packs skipped: {e}");
+    }
+    // an import is on purpose, so everything gets the "new" badge (also known folders)
     db::mark_rewards_fresh(&conn, &folders).map_err(map_err)?;
     // the review's "Extra" toggle
     let extras: Vec<String> =
@@ -8053,8 +8067,87 @@ async fn edit_cutout(
     .map_err(|e| e.to_string())?
 }
 
-/// Is an AI model downloaded ("lama" = remover, "esrgan" = upscaler, "isnet" = cutout) +
-/// size.
+/// A mask of a picture for the viewer's holo, as a PNG data URL: "subject" (white =
+/// subject) or "depth" (white = near). Without `image_b64` only a mask that is there already (else None). With it
+/// (a small copy of the picture as it's shown) the mask is made and kept. While paging
+/// fast only the last one asked for is made, the others get "skipped".
+#[tauri::command]
+async fn holo_mask(
+    app: AppHandle,
+    dek: State<'_, DekState>,
+    kind: String,
+    path: String,
+    ratio: u32,
+    image_b64: Option<String>,
+) -> Result<Option<String>, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static ASKED: AtomicU64 = AtomicU64::new(0);
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let kind = match kind.as_str() {
+        "subject" => thumbs::MaskKind::Subject,
+        "depth" => thumbs::MaskKind::Depth,
+        other => return Err(format!("unknown mask '{other}'")),
+    };
+    // only counts the ones that have to be made
+    let mine = ASKED.fetch_add(image_b64.is_some() as u64, Ordering::SeqCst) + image_b64.is_some() as u64;
+    let key = session_key(&dek);
+    let cache = app_cache(&app)?.join("previews");
+    let data = app_data(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let png = match (thumbs::cached_mask(&cache, kind, &path, ratio, key)?, image_b64) {
+            (Some(png), _) => png,
+            (None, None) => return Ok(None),
+            (None, Some(b64)) => {
+                let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+                if ASKED.load(Ordering::SeqCst) != mine {
+                    return Err("skipped".to_string());
+                }
+                let img = edit::decode_rgba(&b64)?;
+                let mask = match kind {
+                    thumbs::MaskKind::Subject => ai::matte(&data, &img)?,
+                    _ => ai::depth(&data, &img)?,
+                };
+                thumbs::keep_mask(&cache, kind, &path, ratio, key, mask)?
+            }
+        };
+        Ok(Some(format!("data:image/png;base64,{}", B64.encode(png))))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The holo of a picture at rest, as a JPEG data URL. The window draws it once and hands
+/// it over to be kept (`image_b64`); without it only one that's there already. `look` =
+/// which foil, how strong.
+#[tauri::command]
+async fn holo_still(
+    app: AppHandle,
+    dek: State<'_, DekState>,
+    path: String,
+    look: u32,
+    image_b64: Option<String>,
+) -> Result<Option<String>, String> {
+    let key = session_key(&dek);
+    let cache = app_cache(&app)?.join("previews");
+    tauri::async_runtime::spawn_blocking(move || {
+        let kind = thumbs::MaskKind::Still;
+        if let Some(b64) = image_b64 {
+            let bytes = b64d(b64.rsplit(',').next().unwrap_or_default())?;
+            if !bytes.starts_with(&[0xff, 0xd8]) {
+                return Err("not a JPEG".to_string());
+            }
+            thumbs::keep_bytes(&cache, kind, &path, look, key, &bytes)?;
+            return Ok(None);
+        }
+        let kept = thumbs::cached_mask(&cache, kind, &path, look, key)?;
+        Ok(kept.map(|b| format!("data:image/jpeg;base64,{}", B64.encode(b))))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Is an AI model downloaded ("lama" = remover, "esrgan" = upscaler, "isnet" = cutout,
+/// "depth" = holo) + size.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AiModelStatus {
@@ -8236,6 +8329,7 @@ async fn save_cover_crop(
     app: AppHandle,
     dek: State<'_, DekState>,
     image_b64: String,
+    from: Option<String>,
 ) -> Result<String, String> {
     let key = session_key(&dek);
     let dir = covers_dir(&app)?;
@@ -8258,6 +8352,10 @@ async fn save_cover_crop(
             None => bytes,
         };
         crypto::atomic_write(&dest, &to_write)?;
+        // which picture it's from (a holo card of the picture is one of the crop too)
+        if let Some(from) = from {
+            let _ = crops::made(&app.state::<Db>().conn(), &dest, &from);
+        }
         Ok(dest.to_string_lossy().to_string())
     })
     .await
@@ -8808,6 +8906,239 @@ fn encode_version(img: image::RgbaImage, jpeg: bool) -> Result<(Vec<u8>, &'stati
         .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
         .map_err(|e| format!("encode version: {e}"))?;
     Ok((bytes, "png"))
+}
+
+/* ---- holo cards (cards.rs) --------------------------------------------- */
+
+/// nsfw creators stay out when the window or the rest of the app hides them.
+fn cards_sfw(sfw: bool) -> bool {
+    sfw || hides_nsfw() == Some(true)
+}
+
+fn cards_changed(app: &AppHandle) {
+    let _ = app.emit(cards::EVENT, ());
+}
+
+/// The packs given with the release: how many, for the message about them (0 = none, or
+/// it was shown).
+#[tauri::command]
+fn cards_gift(app: AppHandle, db: State<Db>) -> Result<i64, String> {
+    let conn = db.conn();
+    cards::give_gift(&conn, env!("CARGO_PKG_VERSION")).map_err(map_err)?;
+    let packs = cards::tell_gift(&conn).map_err(map_err)?;
+    if packs > 0 {
+        cards_changed(&app);
+    }
+    Ok(packs)
+}
+
+/// Packs, polishes, wishes and how far the collection is.
+#[tauri::command]
+async fn cards_status(app: AppHandle, sfw: bool) -> Result<cards::Status, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<Db>();
+        let conn = db.conn();
+        let covers = covers_dir(&app)?;
+        achievements::pay_packs(&conn).map_err(map_err)?;
+        cards::give_gift(&conn, env!("CARGO_PKG_VERSION")).map_err(map_err)?;
+        cards::status(&conn, cards::today(&conn).map_err(map_err)?, cards_sfw(sfw), &covers).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+/// How far each creator's album page is.
+#[tauri::command]
+async fn cards_album(app: AppHandle, sfw: bool) -> Result<Vec<cards::AlbumPage>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        cards::album(&app.state::<Db>().conn(), cards_sfw(sfw)).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+/// The places on a creator's album page.
+#[tauri::command]
+async fn cards_album_page(app: AppHandle, creator: i64, sfw: bool) -> Result<Vec<cards::Place>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        cards::album_page(&app.state::<Db>().conn(), creator, cards_sfw(sfw)).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+/// All pulled cards on show, the newest first.
+#[tauri::command]
+async fn cards_mine(app: AppHandle, sfw: bool) -> Result<Vec<cards::Card>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        cards::mine(&app.state::<Db>().conn(), cards_sfw(sfw)).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+/// An import is done, its files are where they stay: every reward may hold a pack (luck.rs).
+#[tauri::command]
+fn cards_import_done(app: AppHandle) {
+    std::thread::spawn(move || luck::run(&app, i64::MAX));
+}
+
+/// The pack press: start it, or take the finished pack out (false = there is none).
+#[tauri::command]
+fn press_start(app: AppHandle, db: State<Db>) -> Result<(), String> {
+    press::start(&db.conn()).map_err(map_err)?;
+    cards_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn press_collect(app: AppHandle, db: State<Db>) -> Result<bool, String> {
+    let got = press::collect(&db.conn()).map_err(map_err)?;
+    cards_changed(&app);
+    Ok(got)
+}
+
+/// Open `count` packs at once, the foil of `theme` comes a bit more often. Errors: "no-packs", "no-cards" (nothing left that can be pulled now).
+#[tauri::command]
+async fn cards_open_packs(app: AppHandle, count: usize, sfw: bool, theme: String) -> Result<Vec<cards::Pack>, String> {
+    let key = session_key(&app.state::<DekState>());
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<Db>();
+        let packs = {
+            let conn = db.conn();
+            let today = cards::today(&conn).map_err(map_err)?;
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let (sfw, theme) = (cards_sfw(sfw), cards::theme_foil(&theme));
+            let mut packs = Vec::new();
+            while packs.len() < count.clamp(1, cards::AT_ONCE) {
+                match cards::open_pack(&conn, key, today, at, sfw, theme, &mut rand::thread_rng()) {
+                    Ok(p) => packs.push(p),
+                    // what's opened already is shown
+                    Err(_) if !packs.is_empty() => break,
+                    Err(e) => return Err(map_err(e)),
+                }
+            }
+            packs
+        };
+        cards_changed(&app);
+        Ok(packs)
+    })
+    .await
+    .map_err(map_err)?
+}
+
+/// All cards of these packs were turned over: from now on they shine.
+#[tauri::command]
+fn cards_revealed(app: AppHandle, db: State<Db>, packs: Vec<i64>) -> Result<(), String> {
+    {
+        let conn = db.conn();
+        for pack in packs {
+            cards::revealed(&conn, pack).map_err(map_err)?;
+        }
+        achievements::check_cards(&conn);
+    }
+    cards_changed(&app);
+    Ok(())
+}
+
+/// Polish a card, returns its new foil.
+#[tauri::command]
+fn cards_polish(app: AppHandle, db: State<Db>, card: String) -> Result<String, String> {
+    let foil = {
+        let conn = db.conn();
+        let foil = cards::polish(&conn, &card, &mut rand::thread_rng())?;
+        achievements::check_cards(&conn);
+        foil
+    };
+    cards_changed(&app);
+    Ok(foil)
+}
+
+/// Show another foil the card has.
+#[tauri::command]
+fn cards_show_foil(app: AppHandle, db: State<Db>, card: String, foil: String) -> Result<(), String> {
+    cards::show_foil(&db.conn(), &card, &foil)?;
+    cards_changed(&app);
+    Ok(())
+}
+
+/// Draw only portrait (and square) pictures. The shapes that aren't known yet are looked
+/// up right away in the background.
+#[tauri::command]
+fn cards_set_upright(app: AppHandle, db: State<Db>, dek: State<DekState>, on: bool) -> Result<(), String> {
+    cards::set_upright(&db.conn(), on).map_err(map_err)?;
+    cards_changed(&app);
+    if on {
+        let key = session_key(&dek);
+        let thumbs = app_cache(&app)?.join("thumbs");
+        std::thread::spawn(move || cards::note_shapes(&app.state::<Db>(), &thumbs, key, || cards_changed(&app)));
+    }
+    Ok(())
+}
+
+/// Draw only from creators of these types (empty = all).
+#[tauri::command]
+fn cards_set_types(app: AppHandle, db: State<Db>, types: Vec<String>) -> Result<(), String> {
+    cards::set_types(&db.conn(), &types).map_err(map_err)?;
+    cards_changed(&app);
+    Ok(())
+}
+
+/// Wish for a picture, on a place or the first free one. Errors: "wishes-full",
+/// "wish-pulled", "wish-wide" (only portrait ones are drawn), "wish-type" (its creator type isn't drawn), "wish-foreign" (not in the library), "wish-unreadable".
+#[tauri::command]
+fn cards_wish(app: AppHandle, db: State<Db>, dek: State<DekState>, path: String, slot: Option<i64>, sfw: bool) -> Result<i64, String> {
+    let slot = cards::wish(&db.conn(), session_key(&dek), &path, slot, cards_sfw(sfw))?;
+    cards_changed(&app);
+    Ok(slot)
+}
+
+#[tauri::command]
+fn cards_unwish(app: AppHandle, db: State<Db>, slot: i64) -> Result<(), String> {
+    cards::unwish(&db.conn(), slot).map_err(map_err)?;
+    cards_changed(&app);
+    Ok(())
+}
+
+/// Every file that shines, with its card and foil.
+#[tauri::command]
+fn cards_shining(app: AppHandle, db: State<Db>) -> Result<Vec<cards::Shining>, String> {
+    cards::shining(&db.conn(), &covers_dir(&app)?).map_err(map_err)
+}
+
+/// The last picture taken of the window, until it's saved or the next one.
+#[derive(Default)]
+struct Snapshot(std::sync::Mutex<Option<Vec<u8>>>);
+
+/// Take a picture of a part of the window (CSS pixels) and put it on the clipboard.
+#[tauri::command]
+async fn window_snapshot(
+    window: tauri::WebviewWindow,
+    snap: State<'_, Snapshot>,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let png = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let png = snapshot::take(&window, x, y, width, height)?;
+        wshare::copy_image(&png, &image::load_from_memory(&png).map_err(map_err)?.to_rgba8())?;
+        Ok(png)
+    })
+    .await
+    .map_err(map_err)??;
+    *snap.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(png);
+    Ok(())
+}
+
+/// Save that picture as a file too.
+#[tauri::command]
+fn window_snapshot_save(snap: State<Snapshot>, dest: String) -> Result<(), String> {
+    let png = snap.0.lock().unwrap_or_else(|e| e.into_inner());
+    std::fs::write(&dest, png.as_ref().ok_or("There’s no screenshot anymore.")?).map_err(map_err)
 }
 
 /* ---- achievements ------------------------------------------------------ */
@@ -14896,6 +15227,10 @@ pub fn run() {
             }
             // fingerprints of the pictures something hangs on, noted in the background
             fileprint::start(app.handle().clone());
+            // holo cards find their pictures, old cropped covers their originals
+            if let (Ok(cache), Ok(covers)) = (app_cache(app), covers_dir(app.handle())) {
+                cards::start(app.handle().clone(), cache.join("thumbs"), covers);
+            }
             // a cache that grew past its limit while MiColl was closed (or under an
             // older build without one) shrinks in the background
             if let Ok(cache) = app_cache(app) {
@@ -14930,10 +15265,13 @@ pub fn run() {
             app.manage(std::sync::Mutex::new(conn));
             achievements::init(app.handle());
             achievements::keep(app.handle().clone());
+            // (counts right away, so it needs the DB to be there)
+            press::watch(app.handle().clone());
             app.manage(std::sync::Mutex::new(None::<crypto::Dek>));
             app.manage(ShareState::default());
             app.manage(bridge::BridgeState::default());
             app.manage(notes::NotesState::default());
+            app.manage(Snapshot::default());
             // the upkeep runs on its own thread, setup blocks the main thread and the page
             // (even the splash) can't load until it returns. The thread takes the DB lock
             // first, so the first library read still sees the result.
@@ -15200,6 +15538,8 @@ pub fn run() {
             edit_expand,
             edit_upscale,
             edit_cutout,
+            holo_mask,
+            holo_still,
             ai_model_status,
             ai_warm,
             ai_model_download,
@@ -15248,6 +15588,25 @@ pub fn run() {
             stop_sharing,
             bridge::phone_bridge_start,
             notes::notes_status,
+            cards_status,
+            cards_gift,
+            cards_album,
+            cards_album_page,
+            cards_open_packs,
+            cards_revealed,
+            cards_polish,
+            cards_show_foil,
+            cards_wish,
+            cards_unwish,
+            cards_mine,
+            cards_shining,
+            cards_import_done,
+            press_start,
+            press_collect,
+            cards_set_upright,
+            cards_set_types,
+            window_snapshot,
+            window_snapshot_save,
             achievements_overview,
             achievements_seen,
             achievements_fresh,

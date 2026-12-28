@@ -40,8 +40,8 @@ const premium: Partial<Record<string, Partial<Record<Variant, string>>>> = {
     secondary: "border-0 bg-white/12 text-zinc-100 backdrop-blur hover:bg-white/20",
   },
   sakura: {
-    primary:
-      "!border-0 !text-white [background-image:linear-gradient(90deg,#f472b6,#ec4899)] shadow-lg shadow-[#f472b6]/30 hover:opacity-90",
+    // polished rose glass (index.css .sak-primary)
+    primary: "sak-primary",
     outline: "border border-[#f9a8d4]/40 bg-[#f9a8d4]/10 text-zinc-100 hover:bg-[#f9a8d4]/20",
     ghost: "text-zinc-200 hover:bg-[#f9a8d4]/15 hover:text-white",
     secondary: "border-0 bg-[#f9a8d4]/15 text-zinc-100 hover:bg-[#f9a8d4]/25",

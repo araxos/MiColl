@@ -529,6 +529,7 @@ export function ImageEditor({
     lama: null,
     esrgan: null,
     isnet: null,
+    depth: null,
     sd15: null,
   });
   const [dl, setDl] = useState<Partial<Record<AiModel, { done: number; total: number }>>>({});

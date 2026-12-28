@@ -9,10 +9,12 @@ import {
   type EarnedCoin,
 } from "@/api/library";
 import { loadAchievements } from "@/lib/achievementsCache";
-import { COIN_TEXT, METALS, NAME_IS_TITLE, achievementsOn, useAchievementsOn } from "@/lib/achievements";
+import { COIN_TEXT, METALS, NAME_IS_TITLE, achievementsOn, packsFor, useAchievementsOn } from "@/lib/achievements";
 import { playCoinClink } from "@/lib/coinSound";
 import { useDialogTheme } from "@/lib/dialogTheme";
-import { useT, useTf } from "@/lib/i18n";
+import { holoCardsOn } from "@/lib/holoCards";
+import { useT, useTf, useTp } from "@/lib/i18n";
+import { isSafeMode } from "@/lib/safeMode";
 import { isTauri } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
@@ -37,6 +39,7 @@ interface Shown {
 export function CoinNotice({ active }: { active: boolean }) {
   const t = useT();
   const tf = useTf();
+  const tp = useTp();
   const navigate = useNavigate();
   const on = useAchievementsOn();
   const { toast: surface, accentText } = useDialogTheme();
@@ -154,7 +157,7 @@ export function CoinNotice({ active }: { active: boolean }) {
   let detail: string;
   if (one && crown) {
     title = "MiCollector!";
-    detail = t("All 12 main rows on Holo");
+    detail = t("All main rows on Holo");
   } else if (one) {
     const c = coins[0];
     const secret = c?.group === "secret";
@@ -167,6 +170,11 @@ export function CoinNotice({ active }: { active: boolean }) {
     detail = coins.map((c) => (c.group === "secret" ? rowTitle(c.id) : (c.names[c.tier - 1] ?? rowTitle(c.id)))).join(", ");
   }
 
+  const packs =
+    holoCardsOn() && !isSafeMode()
+      ? earned.reduce((n, e) => n + packsFor(e.tier, coins.find((c) => c.id === e.coin)?.tiers ?? 4), 0)
+      : 0;
+
   const open = () => {
     setShown(null);
     navigate("/achievements");
@@ -174,7 +182,7 @@ export function CoinNotice({ active }: { active: boolean }) {
 
   return (
     <div
-      className="ach-notice pointer-events-auto fixed right-4 z-[201] w-80 max-w-[calc(100vw-2rem)]"
+      className="ach-notice coin-notice pointer-events-auto fixed right-4 z-[201] w-80 max-w-[calc(100vw-2rem)]"
       style={{ bottom }}
       onMouseEnter={() => (hover.current = true)}
       onMouseLeave={() => (hover.current = false)}
@@ -206,7 +214,7 @@ export function CoinNotice({ active }: { active: boolean }) {
         <div className="min-w-0 flex-1 pr-5">
           <div className="break-words text-sm font-semibold text-zinc-100">{title}</div>
           <div className="mt-0.5 line-clamp-2 break-words text-xs text-zinc-400">{detail}</div>
-          <div className={cn("mt-1 text-[11px] font-medium", accentText)}>{t("Open Achievements")}</div>
+          <div className={cn("mt-1 text-[11px] font-medium", accentText)}>{packs > 0 ? tp("+{n} booster packs", packs) : t("Open Achievements")}</div>
         </div>
         <button
           type="button"

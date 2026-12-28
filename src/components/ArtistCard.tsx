@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { motion } from "framer-motion";
+import { motion, useMotionValue } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import {
   Images,
@@ -26,6 +26,7 @@ import {
 import { cn, softScale } from "@/lib/utils";
 import { useT, useTf } from "@/lib/i18n";
 import { Cover } from "@/components/Cover";
+import { HoloCover } from "@/components/HoloCover";
 import { TagParticles } from "@/components/TagParticles";
 import { IriHoloCard } from "@/components/IriHoloCard";
 import { IriTemplateHolo } from "@/components/IriTemplateHolo";
@@ -38,6 +39,7 @@ import { BackupMark } from "@/components/BackupMark";
 import { CreatorDetails } from "@/components/CreatorDetails";
 import { PlatformCheck } from "@/components/ThemeCheck";
 import { useFx, useFxLive } from "@/lib/fx";
+import { useWishItem } from "@/lib/wishes";
 import { useCyberFrame } from "@/lib/cyberFrame";
 import { useSakuraFrame } from "@/lib/sakuraFrame";
 import { useIriFrame } from "@/lib/iriFrame";
@@ -863,7 +865,14 @@ function ArtistCardBase({
   // the VHS screen of the cyberpunk frame (scanlines, shine, tape tears) has its own
   const vhsFx = useFx("vhs");
   const tagsFx = useFx("tags");
+  // a pulled cover is a holo that moves under the mouse, the card tilts with it
+  const tilt = {
+    rotateX: useMotionValue(0),
+    rotateY: useMotionValue(0),
+    transformPerspective: useMotionValue(0),
+  };
   const hideNames = useHideNames();
+  const wishItem = useWishItem();
   const nameSize = useCardNameSize();
   // platform logos + reward count under the name
   const cardMeta = useCardMeta();
@@ -899,6 +908,8 @@ function ArtistCardBase({
   const framed = cyberFrame || sakFrame || iriFrame || rubyFrame;
   // square corners on iridescent and on framed cards
   const cardRadius = irid || framed ? "rounded-none" : "rounded-2xl";
+  // these holos tilt the card themselves
+  const tiltsItself = holoFx && !framed && hasTemplate && premium;
   const holoStyle = holoVars(artist.id + artist.name, hasTemplate, irid);
 
   // MiSD submenu: move and backup are separate queues
@@ -1004,6 +1015,7 @@ function ArtistCardBase({
         onClick: () => void revealArtist(artist.id),
         copyPath: () => folderPathOf("artist", artist.id),
       },
+      ...wishItem(artist.previewPath),
       {
         label: pinned ? t("Unpin from top") : t("Pin to top"),
         icon: pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />,
@@ -1134,6 +1146,7 @@ function ArtistCardBase({
 
   return (
     <motion.button
+      style={tilt}
       whileHover={{ y: -4 }}
       whileTap={{ scale: 0.98 }}
       transition={{ type: "spring", stiffness: 400, damping: 28 }}
@@ -1191,7 +1204,7 @@ function ArtistCardBase({
         }
       >
       <div className={cn("w-full overflow-hidden", aspect)}>
-        <div className="h-full w-full transition-transform duration-500 group-hover:scale-105">
+        <div className="relative h-full w-full transition-transform duration-500 group-hover:scale-105">
           <Cover
             path={artist.previewPath}
             alts={artist.previewAlts}
@@ -1200,6 +1213,7 @@ function ArtistCardBase({
             rounded="rounded-none"
             keep
           />
+          <HoloCover path={artist.previewPath} on={hovered} tilt={tiltsItself ? undefined : tilt} />
         </div>
       </div>
 

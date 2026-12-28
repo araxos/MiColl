@@ -4,6 +4,7 @@ import { AnimatePresence } from "framer-motion";
 import { ChevronLeft, Heart, Loader2, PlayCircle, Play } from "lucide-react";
 import { Layout } from "@/components/Layout";
 import { Cover } from "@/components/Cover";
+import { HoloCover } from "@/components/HoloCover";
 import { TileGate } from "@/components/TileGate";
 import { ImageViewer, type ViewerItem } from "@/components/ImageViewer";
 import { Button } from "@/components/ui/Button";
@@ -194,6 +195,7 @@ export function FavoritesPage({ onLock }: { onLock?: () => void }) {
                   <TileGate key={f.image.path || f.image.id} className="relative">
                     <button
                       type="button"
+                      data-holo-tile=""
                       onClick={() => setViewer(start.get(f) ?? 0)}
                       title={f.image.name?.split(/[\\/]/).pop()}
                       className={cn(
@@ -201,13 +203,14 @@ export function FavoritesPage({ onLock }: { onLock?: () => void }) {
                         dlg.box,
                       )}
                     >
-                      <div className="h-full w-full transition-transform duration-500 group-hover:scale-105">
+                      <div className="relative h-full w-full transition-transform duration-500 group-hover:scale-105">
                         <Cover
                           path={f.image.displayPath || f.image.path}
                           seed={f.image.name || f.artist.name}
                           size={400}
                           rounded="rounded-none"
                         />
+                        <HoloCover path={f.image.displayPath || f.image.path} />
                       </div>
                       {f.image.kind === "video" && (
                         <span className="pointer-events-none absolute inset-0 grid place-items-center">

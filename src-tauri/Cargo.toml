@@ -134,6 +134,8 @@ windows-collections = "0.2"
 # #[implement] (the drag source in wshare.rs) names ::windows_core, the same 0.61 the
 # windows crate already pulls in
 windows-core = "0.61"
+# the one Tauri uses: a picture of the window (see snapshot.rs)
+webview2-com = "0.39"
 
 # The PatchMatch fill and image decoding are hot loops — give the dev profile a
 # little optimization so `tauri dev` stays responsive (release is unaffected).

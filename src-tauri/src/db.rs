@@ -852,6 +852,10 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              stay INTEGER NOT NULL DEFAULT 0
          );",
     )?;
+    crate::cards::ensure_tables(conn)?;
+    crate::luck::ensure_tables(conn)?;
+    crate::press::ensure_tables(conn)?;
+    crate::crops::ensure_tables(conn)?;
     // achievements (achievements.rs), last: it counts versions saved before it came
     crate::achievements::ensure_tables(conn)?;
     Ok(())
@@ -3184,6 +3188,11 @@ pub(crate) const PATH_COLUMNS: &[(&str, &str, &str)] = &[
     ("rewards", "sd_backup_path", ""),
     // the fingerprint goes along, so the picture is still known after the next rename
     ("file_prints", "path", "OR REPLACE"),
+    ("holo_cards", "file_path", ""),
+    ("holo_wishes", "file_path", ""),
+    ("holo_twins", "file_path", "OR REPLACE"),
+    ("holo_shapes", "file_path", "OR REPLACE"),
+    ("cover_crops", "orig_path", ""),
 ];
 
 /// Re-link a moved folder: replace old_prefix with new_prefix in all saved paths
@@ -5917,6 +5926,15 @@ mod relink_tests {
         conn.execute("INSERT INTO wall_set_items(set_id, file_path) VALUES(1, ?1)", params![pic]).unwrap();
         conn.execute("INSERT INTO artist_cover_history(artist_id, image) VALUES(1, ?1)", params![pic]).unwrap();
         conn.execute("INSERT INTO file_prints(path, size, hash) VALUES(?1, 1, 'h')", params![pic]).unwrap();
+        conn.execute(
+            "INSERT INTO holo_cards(id, file_path, size, hash, foil, foils, pack, pos) VALUES('c', ?1, 1, 'h', 'prism', 'prism', 1, 0)",
+            params![pic],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO holo_wishes(slot, file_path, size, hash) VALUES(0, ?1, 1, 'h')", params![pic]).unwrap();
+        conn.execute("INSERT INTO holo_twins(file_path, disk, size, hash) VALUES(?1, 1, 1, 'h')", params![pic]).unwrap();
+        conn.execute("INSERT INTO holo_shapes(file_path, disk, wide) VALUES(?1, 1, 0)", params![pic]).unwrap();
+        conn.execute("INSERT INTO cover_crops(name, orig_path) VALUES('cover_1.jpg', ?1)", params![pic]).unwrap();
         (1, 1)
     }
 

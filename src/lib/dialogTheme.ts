@@ -101,7 +101,7 @@ export function useDialogTheme(): DialogTheme {
       : accent === "iridescent"
         ? "iri-menu relative overflow-hidden rounded-2xl border border-white/15 bg-zinc-900/70 ring-1 ring-inset ring-white/10 shadow-2xl shadow-black/40 backdrop-blur-2xl [transform:translateZ(0)]"
         : accent === "sakura"
-          ? "sak-card rounded-2xl shadow-2xl"
+          ? "sak-card sak-panel rounded-2xl"
           : "rounded-2xl border border-zinc-800 bg-zinc-900 shadow-2xl";
   const field =
     accent === "cyberpunk"
@@ -129,7 +129,7 @@ export function useDialogTheme(): DialogTheme {
       : accent === "iridescent"
         ? "rounded-xl border border-white/12 bg-white/5 backdrop-blur"
         : accent === "sakura"
-          ? "rounded-xl border border-[#f9a8d4]/25 bg-[#1b1016]/55"
+          ? "rounded-xl border border-[#f9a8d4]/25 bg-[#14040d]/55"
           : "rounded-xl border border-zinc-800 bg-zinc-900";
   const soft =
     accent === "cyberpunk"
@@ -137,7 +137,7 @@ export function useDialogTheme(): DialogTheme {
       : accent === "iridescent"
         ? "border-white/15 bg-white/5"
         : accent === "sakura"
-          ? "border-[#f9a8d4]/20 bg-[#1b1016]/45"
+          ? "border-[#f9a8d4]/20 bg-[#14040d]/45"
           : "border-zinc-700/60 bg-zinc-950/60";
   const control =
     accent === "cyberpunk"
@@ -166,7 +166,7 @@ export function useDialogTheme(): DialogTheme {
       : accent === "iridescent"
         ? "!border-0 !text-zinc-900 [background-image:linear-gradient(90deg,#c4b5fd,#f5c2ff,#a7f3d0,#bae6fd)] hover:opacity-90"
         : accent === "sakura"
-          ? "!border-0 !text-white [background-image:linear-gradient(90deg,#f472b6,#ec4899)] hover:opacity-90"
+          ? "sak-primary"
           : undefined;
   // same fills as primary, without the button parts
   const accentFill =
@@ -192,7 +192,7 @@ export function useDialogTheme(): DialogTheme {
         ? // `relative` is required: .iri-menu hangs its holographic strip off ::before.
           "iri-menu relative rounded-xl border border-white/15 bg-zinc-900/80 ring-1 ring-inset ring-white/10 shadow-2xl shadow-black/40 backdrop-blur-2xl"
         : accent === "sakura"
-          ? "sak-card rounded-xl shadow-2xl backdrop-blur"
+          ? "sak-card sak-panel sak-panel--sm rounded-xl"
           : "rounded-xl border border-zinc-700 bg-zinc-900/95 shadow-2xl backdrop-blur";
   const menuRow =
     accent === "cyberpunk"

@@ -107,6 +107,7 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
   const onNotes = location.pathname.startsWith("/notes");
   const onAchievements = location.pathname.startsWith("/achievements");
   const onTags = location.pathname.startsWith("/tags");
+  const onCards = location.pathname.startsWith("/cards");
   const onWishlist = location.pathname.startsWith("/wishlist");
   const irid = accent === "iridescent";
   // no OS title bar (decorations off), the header is the drag region
@@ -179,7 +180,7 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
         {/* the page's name is the home button: the dashboard, or the top of the page when
             already there. Only the text dims on hover */}
         <button
-          onClick={onWallpapers || onNotes || onAchievements || onTags || onWishlist ? scrollPageToTop : goHome}
+          onClick={onWallpapers || onNotes || onAchievements || onTags || onCards || onWishlist ? scrollPageToTop : goHome}
           onDoubleClick={() => {
             if (getHomeDblToggle()) toggleSfwMode();
           }}
@@ -199,6 +200,8 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
                 ? t("Achievements")
                 : onTags
                   ? t("Tags")
+                  : onCards
+                    ? t("Holo cards")
                   : onWishlist
                     ? t("Wishlist")
                     : t("Dashboard")}

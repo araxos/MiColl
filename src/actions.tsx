@@ -1187,6 +1187,7 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
       unlisten.forEach((off) => off());
       setBusy(false);
       setImportProgress(null);
+      void api.cardsImportDone().catch(() => {});
     }
   };
 

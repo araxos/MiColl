@@ -322,7 +322,12 @@ export function CyberHoloCard() {
   }, []);
 
   return (
-    <div ref={rootRef} aria-hidden className="pointer-events-none absolute inset-0 z-10">
+    // steps back while the cover itself is a holo (HoloCover), both would only be milky
+    <div
+      ref={rootRef}
+      aria-hidden
+      className="pointer-events-none absolute inset-0 z-10 transition-opacity duration-300 group-data-[holo]:opacity-25"
+    >
       {/* 1 - circuit lines (screen) */}
       <canvas
         ref={canvasRef}
