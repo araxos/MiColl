@@ -125,4 +125,6 @@ export const dict: Dict = {
   "{n} booster packs found!#other": "{n} booster packs found!",
   "{n} booster packs for you!#one": "{n} booster pack for you!",
   "{n} booster packs for you!#other": "{n} booster packs for you!",
+  "{n} more on your phone#one": "{n} more on your phone",
+  "{n} more on your phone#other": "{n} more on your phone",
 };

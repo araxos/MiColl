@@ -129,6 +129,7 @@ import { gpuInfo } from "@/lib/gpuInfo";
 import { getOptimizeLargeImages, setOptimizeLargeImages } from "@/lib/optimizeLarge";
 import { getPlayGifs, setPlayGifs } from "@/lib/playGifs";
 import { coinSoundOn, playCoinClink, setCoinSoundOn } from "@/lib/coinSound";
+import { packSoundOn, playPackSample, setPackSoundOn } from "@/lib/packSound";
 import { getIdlePause, setIdlePause, type IdlePause } from "@/lib/perf";
 import {
   getTileShape,
@@ -681,6 +682,11 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
   const toggleCoinSound = (on: boolean) => {
     setCoinSound(on);
     setCoinSoundOn(on);
+  };
+  const [packSound, setPackSound] = useState(packSoundOn);
+  const togglePackSound = (on: boolean) => {
+    setPackSound(on);
+    setPackSoundOn(on);
   };
   const togglePlayGifs = (on: boolean) => {
     setPlayGifsOn(on);
@@ -2499,6 +2505,24 @@ export function SettingsPage({ onLock }: { onLock: () => void }) {
             </div>
             <Toggle checked={coinSound} onChange={toggleCoinSound} />
           </div>
+          {holoCards && (
+            <div className={cn("mt-3 flex items-center justify-between gap-3", cardInner)}>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-zinc-100">{t("Pack sounds")}</h2>
+                <p className="settings-desc mt-0.5 text-sm text-zinc-400">
+                  {t("Quiet sounds when you cut a pack open and turn its cards over, and a chime for gold.")}{" "}
+                  <button
+                    type="button"
+                    onClick={playPackSample}
+                    className={cn("font-medium underline-offset-2 hover:underline", dlg.accentText)}
+                  >
+                    {t("Play it")}
+                  </button>
+                </p>
+              </div>
+              <Toggle checked={packSound} onChange={togglePackSound} />
+            </div>
+          )}
         </section>
 
         {/* key combos (global search) */}

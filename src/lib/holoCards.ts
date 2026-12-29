@@ -10,12 +10,14 @@ import {
   cardsAlbum,
   cardsAlbumPage,
   cardsMine,
+  cardsRecent,
   cardsShining,
   cardsStatus,
   type AlbumInfo,
   type AlbumPlace,
   type CardsStatus,
   type HoloCard,
+  type HoloPull,
 } from "@/api/library";
 import { useSfwMode } from "@/lib/contentMode";
 import type { HoloFoil } from "@/lib/holoPicture";
@@ -198,6 +200,10 @@ export const useAlbum = (): AlbumInfo[] | null => useAlbumData("album", cardsAlb
 
 /** All pulled cards, the newest first. */
 export const useMyCards = (): HoloCard[] | null => useAlbumData("mine", cardsMine);
+
+/** The last cards that were pulled, the newest first. */
+export const usePulls = (most: number): HoloPull[] | null =>
+  useAlbumData(`recent ${most}`, (sfw) => cardsRecent(sfw, most));
 
 /** The places on one page. */
 export const useAlbumPage = (creator: number): AlbumPlace[] | null =>

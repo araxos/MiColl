@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { CardFlare } from "@/components/cards/CardFlare";
 import { CardBack, PackArt, useCardSkin } from "@/components/cards/PackArt";
 import { useT } from "@/lib/i18n";
+import { playPackOpen, tearSound, type TearSound } from "@/lib/packSound";
 import { cn } from "@/lib/utils";
 import { burnFront, CUT_AT, cutEdge, packCutLight, type CutState, type PackCutLight } from "@/lib/packCut";
 
@@ -131,7 +132,10 @@ export function PackCut({
     // the strip once it's off
     let off = -1;
     let hard = 1;
+    let tear: TearSound | null = null;
     const frame = (now: number) => {
+      // (the pack can be gone a moment before this is told to stop)
+      if (!body.current) return;
       raf = requestAnimationFrame(frame);
       const dt = Math.min(0.05, Math.max(0, (now - before) / 1000));
       before = now;
@@ -145,6 +149,8 @@ export function PackCut({
       const speed = dt ? (s.cut - was) / dt : 0;
       s.speed += (speed - s.speed) * (1 - Math.exp(-dt * 16));
       const busy = h.auto || (h.down && h.moved);
+      if (leads && off < 0 && s.cut > was) tear ??= tearSound();
+      tear?.at(off < 0 ? s.speed : 0, s.cut);
       const want = off >= 0 ? 0 : busy ? 1 : s.cut > 0 ? 0.32 + 0.1 * Math.sin(now / 260) : 0;
       s.heat += (want - s.heat) * (1 - Math.exp(-dt * (want > s.heat ? 18 : 7)));
       s.hint += ((busy || off >= 0 ? 0 : 1 + h.nudge) - s.hint) * (1 - Math.exp(-dt * 7));
@@ -157,7 +163,12 @@ export function PackCut({
         hard = Math.min(3, Math.max(0.6, s.speed));
         s.flash = 1.1;
         gl?.burst(hard);
-        if (leads) calls.current.onCut();
+        if (leads) {
+          tear?.stop();
+          tear = null;
+          playPackOpen();
+          calls.current.onCut();
+        }
       }
       if (off >= 0) off += dt;
 
@@ -220,6 +231,7 @@ export function PackCut({
     raf = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(raf);
+      tear?.stop();
       gl?.clear();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

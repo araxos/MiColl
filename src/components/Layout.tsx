@@ -10,7 +10,7 @@ import { SdTransportButton } from "@/components/SdTransportButton";
 import { UpdateButton } from "@/components/UpdateButton";
 import { HistoryDrawer } from "@/components/HistoryDrawer";
 import { AnimatePresence } from "framer-motion";
-import { registerPageScroll, scrollPageToTop } from "@/lib/pageScroll";
+import { registerPageScroll, scrollPageToTop, takePageStart } from "@/lib/pageScroll";
 import { useSidebar } from "@/lib/sidebar";
 import { useNavigate, useLocation } from "react-router-dom";
 import { isTauri } from "@/lib/tauri";
@@ -533,6 +533,10 @@ export function Layout({ children, search, titleSlot, toolbar, overlay }: Layout
   useLayoutEffect(() => {
     const main = mainRef.current;
     if (!main) return;
+    if (!scrollPositions.has(scrollKey)) {
+      const start = takePageStart(location.pathname);
+      if (start) scrollPositions.set(scrollKey, start);
+    }
     const saved = scrollPositions.get(scrollKey);
     if (!saved) return;
     // set it right away, then keep setting it while the page is still growing.

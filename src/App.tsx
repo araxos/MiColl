@@ -24,6 +24,7 @@ import { WishlistPage } from "@/pages/WishlistPage";
 import { TagsPage } from "@/pages/TagsPage";
 import { CardsPage } from "@/pages/CardsPage";
 import { AlbumPage } from "@/pages/AlbumPage";
+import { RecentCardsPage } from "@/pages/RecentCardsPage";
 import { CardWindow } from "@/components/cards/CardWindow";
 import { WishSwap } from "@/components/cards/WishSwap";
 import { CardsSync, useHoloCards } from "@/lib/holoCards";
@@ -414,6 +415,10 @@ export default function App() {
               <Route path="/wishlist" element={<WishlistPage onLock={lockNow} />} />
               <Route path="/tags" element={<TagsPage onLock={lockNow} />} />
               <Route path="/cards" element={holoCards ? <CardsPage onLock={lockNow} locked={locked} /> : <Navigate replace to="/" />} />
+              <Route
+                path="/cards/recent"
+                element={holoCards ? <RecentCardsPage onLock={lockNow} /> : <Navigate replace to="/" />}
+              />
               <Route
                 path="/cards/:creatorId"
                 element={holoCards ? <AlbumPage onLock={lockNow} /> : <Navigate replace to="/" />}

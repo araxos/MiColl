@@ -1,22 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
-import { CalendarDays, FolderInput, Stamp, Trophy } from "lucide-react";
+import { CalendarDays, FolderInput, Smartphone, Sparkles, Stamp, Trophy, Undo2 } from "lucide-react";
 import { Layout } from "@/components/Layout";
 import { AlbumShelf } from "@/components/cards/AlbumShelf";
 import { PackPress } from "@/components/cards/PackPress";
 import { TypePick } from "@/components/cards/TypePick";
+import { RecentCards } from "@/components/cards/RecentCards";
 import { WishBar } from "@/components/cards/WishBar";
 import { PackArt } from "@/components/cards/PackArt";
 import { followPointer, letPointerGo, PackOpening } from "@/components/cards/PackOpening";
 import { Button } from "@/components/ui/Button";
 import { HelpRow, HelpTip } from "@/components/ui/HelpTip";
-import type { HoloPack } from "@/api/library";
+import { cardsPhoneBack, cardsSetTypes, type HoloPack } from "@/api/library";
+import { forgetCardsSpot, keptOpening } from "@/lib/cardsSpot";
 import { useSfwMode } from "@/lib/contentMode";
 import { useDialogTheme } from "@/lib/dialogTheme";
 import { useCardsStatus } from "@/lib/holoCards";
 import { resolveLanguage, useT, useTf, useTp } from "@/lib/i18n";
 import { isPremium, useAccent } from "@/lib/theme";
 import { useHoloModels } from "@/lib/useHoloModels";
+import { useData } from "@/store";
 import { cn } from "@/lib/utils";
 
 /** Holo cards: the packs to open, the wishes and the album. */
@@ -31,12 +34,28 @@ export function CardsPage({ onLock, locked }: { onLock?: () => void; locked: boo
   const status = useCardsStatus();
   const models = useHoloModels();
   // the packs that lay unfinished when the opening started, else how many are opened at once
-  const [opening, setOpening] = useState<{ pending: HoloPack[]; count: number } | null>(null);
+  const { artists } = useData();
+  const [opening, setOpening] = useState<{ pending: HoloPack[]; count: number; open?: string[] } | null>(() => {
+    // back from a card's folder: the packs lie there as they did (unless a creator was hidden since)
+    const kept = locked ? undefined : keptOpening(sfw);
+    const shown = (name: string | null) => !name || artists.some((a) => a.name === name && !a.hidden);
+    return kept?.packs.every((p) => p.cards.every((c) => shown(c.creator)))
+      ? { pending: kept.packs, count: kept.count, open: kept.open }
+      : null;
+  });
+  useEffect(forgetCardsSpot, []);
   // what lies there may not be on show anymore
-  useEffect(() => setOpening(null), [sfw, locked]);
+  const was = useRef({ sfw, locked });
+  useEffect(() => {
+    if (was.current.sfw === sfw && was.current.locked === locked) return;
+    was.current = { sfw, locked };
+    setOpening(null);
+  }, [sfw, locked]);
   const albumRef = useRef<HTMLDivElement>(null);
 
-  const ready = !!status && (status.packs > 0 || status.pending.length > 0);
+  // nothing left to pull: known before a pack is cut open
+  const dry = !!status && status.wishesNeeded === 0 && !status.pending.length;
+  const ready = !!status && !dry && (status.packs > 0 || status.pending.length > 0);
   const start = async (count = 1) => {
     if (!status || !ready || models.loading != null) return;
     // without the models the cards stay flat, but they can be pulled
@@ -95,6 +114,7 @@ export function CardsPage({ onLock, locked }: { onLock?: () => void; locked: boo
                   </HelpRow>
                   <HelpRow icon={Stamp}>{t("One more pack every 6 hours")}</HelpRow>
                   <HelpRow icon={Trophy}>{t("Coins bring packs too, 1 to 5 for every tier")}</HelpRow>
+                  <HelpRow icon={Sparkles}>{t("Every gold card brings another pack")}</HelpRow>
                   <HelpRow icon={FolderInput}>
                     {t("With some luck a reward you import holds one, the more new pictures the likelier")}
                   </HelpRow>
@@ -119,13 +139,40 @@ export function CardsPage({ onLock, locked }: { onLock?: () => void; locked: boo
                     title={t("Open 2 packs at once")}
                     aria-label={t("Open 2 packs at once")}
                     onClick={() => void start(2)}
-                    disabled={models.loading != null}
+                    disabled={!ready || models.loading != null}
                   >
                     ×2
                   </Button>
                 )}
                 {status && <TypePick status={status} />}
               </div>
+              {dry && !!status?.onlyTypes.length && (
+                <p className="mt-3 text-sm text-zinc-200">
+                  {t("You have every card of these creator types in every foil.")}{" "}
+                  <button
+                    type="button"
+                    onClick={() => void cardsSetTypes([]).catch(() => {})}
+                    className={cn("font-medium underline-offset-2 hover:underline", dlg.accentText)}
+                  >
+                    {t("Draw from all creators")}
+                  </button>
+                </p>
+              )}
+              {!!status?.onPhone && (
+                <p className="ach-sub mt-3 flex items-center gap-2 text-sm">
+                  <Smartphone className="h-4 w-4 shrink-0" />
+                  {tp("{n} more on your phone", status.onPhone)}
+                  <button
+                    type="button"
+                    title={t("Take them back and open them here")}
+                    aria-label={t("Take them back and open them here")}
+                    onClick={() => void cardsPhoneBack().catch(() => {})}
+                    className="rounded-md p-1 outline-none transition-colors hover:bg-white/10 hover:text-zinc-100 focus-visible:bg-white/10"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" />
+                  </button>
+                </p>
+              )}
             </div>
           </div>
           <PackPress
@@ -135,6 +182,8 @@ export function CardsPage({ onLock, locked }: { onLock?: () => void; locked: boo
         </section>
 
         <WishBar status={status} className={cn("px-8 py-6 max-[1010px]:px-6", plate)} />
+
+        <RecentCards className={cn("px-8 py-6 max-[1010px]:px-6", plate)} />
 
         <div ref={albumRef} className="scroll-mt-4">
           <AlbumShelf status={status} />
@@ -147,6 +196,7 @@ export function CardsPage({ onLock, locked }: { onLock?: () => void; locked: boo
           <PackOpening
             pending={opening.pending}
             count={opening.count}
+            turned={opening.open}
             packs={status.packs}
             sfw={sfw}
             status={status}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Pointer
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { save } from "@tauri-apps/plugin-dialog";
-import { Camera, Gem, X } from "lucide-react";
+import { Camera, Gem, Gift, X } from "lucide-react";
 import { useActions } from "@/actions";
 import { cardsOpenPacks, cardsRevealed, windowSnapshot, windowSnapshotSave, type CardsStatus, type HoloPack } from "@/api/library";
 import { FlareLayer } from "@/components/cards/CardFlare";
@@ -13,10 +13,12 @@ import { ThemeBonus } from "@/components/cards/ThemeBonus";
 import { WishMeter } from "@/components/cards/WishMeter";
 import { Button } from "@/components/ui/Button";
 import { useDialogTheme } from "@/lib/dialogTheme";
+import { useCardMenu } from "@/lib/cardMenu";
 import { cardsStandStill } from "@/lib/holoCards";
 import { FOIL_NAMES, foilOfTheme, foilSwatch } from "@/lib/holoLook";
 import { HOLO_FOILS } from "@/lib/holoPicture";
 import { useT, useTf, useTp } from "@/lib/i18n";
+import { playCardTurn, playPackOpen, warmPackSound } from "@/lib/packSound";
 import { useAccent } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
@@ -52,6 +54,7 @@ export function letPointerGo(e: PointerEvent<HTMLElement>) {
 export function PackOpening({
   pending,
   count,
+  turned,
   packs,
   sfw,
   status,
@@ -61,6 +64,8 @@ export function PackOpening({
   pending: HoloPack[];
   /** How many are opened at once at first (1 or 2). */
   count: number;
+  /** Back from a card's folder: these cards of `pending` lay open already. */
+  turned?: string[];
   /** Packs left to open. */
   packs: number;
   sfw: boolean;
@@ -77,13 +82,17 @@ export function PackOpening({
   const { showToast } = useActions();
   const still = cardsStandStill();
   // wishes that count right now, and how many it takes
+  // nothing left to pull
+  const dry = status.wishesNeeded === 0;
   const wishes = { have: status.wishes.length, need: status.wishesNeeded };
   // the opened ones, a row each
   const [opened, setOpened] = useState<HoloPack[]>(pending);
   const cards = opened.flatMap((p) => p.cards);
   const [two, setTwo] = useState(count > 1 || pending.length > 1);
   const [phase, setPhase] = useState<"sealed" | "torn" | "cards">(pending.length ? "cards" : "sealed");
-  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [open, setOpen] = useState<Set<string>>(() => new Set(turned));
+  const back = useRef(!!turned);
+  const menu = useCardMenu();
   const busy = useRef(false);
   // too few wishes: asked before the pack is torn, once for every number of them
   const [warn, setWarn] = useState(false);
@@ -111,6 +120,8 @@ export function PackOpening({
       setOpened(await cardsOpenPacks(two ? 2 : 1, sfw, theme));
       setOpen(new Set());
       setPhase("torn");
+      // (else the cut itself is heard)
+      if (still) playPackOpen();
       window.setTimeout(() => setPhase("cards"), still ? 0 : PACK_OUT_MS);
     } catch (e) {
       const why = `${e}`;
@@ -137,7 +148,17 @@ export function PackOpening({
   };
 
   const polish = opened.reduce((sum, p) => sum + p.polish, 0);
-  const turn = useCallback((id: string) => setOpen((o) => new Set(o).add(id)), []);
+  // a gold card brings a pack along (cards.rs, FOR_GOLD)
+  const gold = cards.filter((c) => c.foil === "gold").length;
+  useEffect(warmPackSound, []);
+  const lies = useRef({ open, cards });
+  lies.current = { open, cards };
+  const turn = useCallback((id: string) => {
+    if (lies.current.open.has(id)) return;
+    const { cards, open } = lies.current;
+    playCardTurn(cards.find((c) => c.id === id)?.foil ?? "prism", open.size);
+    setOpen((o) => new Set(o).add(id));
+  }, []);
   const turnAll = () => {
     const left = cards.filter((c) => !open.has(c.id));
     left.forEach((c, i) => window.setTimeout(() => turn(c.id), still ? 0 : i * (left.length > 5 ? 130 : 220)));
@@ -213,6 +234,7 @@ export function PackOpening({
   }, [done]);
 
   const next = (both: boolean) => {
+    back.current = false;
     setTwo(both);
     setOpened([]);
     hand.current = newHand();
@@ -223,7 +245,7 @@ export function PackOpening({
   const goOn = () => {
     if (phase === "sealed") still ? void tear() : cutter.current?.auto();
     else if (phase === "cards" && !done) turn(cards.find((c) => !open.has(c.id))!.id);
-    else if (done && packs > 0) next(two && packs > 1);
+    else if (done && packs > 0 && !dry) next(two && packs > 1);
   };
   const answered = () => {
     if (never) localStorage.setItem(WARN_OFF, "1");
@@ -240,11 +262,15 @@ export function PackOpening({
     tearNext.current = false;
     void tear();
   });
+  const stageRef = useRef<HTMLDivElement>(null);
   const latest = useRef({ goOn, onClose, warn });
   latest.current = { goOn, onClose, warn };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" && e.key !== " " && e.key !== "Enter") return;
+      // a card's menu, or what was opened from it, is on top: the key is for that
+      const above = [...document.querySelectorAll("[data-menu-open],[role=dialog]")];
+      if (above.some((el) => el !== stageRef.current && !stageRef.current?.contains(el))) return;
       // the question: its buttons take Space and Enter themselves
       if (latest.current.warn && e.key !== "Escape") return;
       e.preventDefault();
@@ -282,6 +308,7 @@ export function PackOpening({
   })();
   return createPortal(
     <motion.div
+      ref={stageRef}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -426,13 +453,23 @@ export function PackOpening({
                 return (
                   <motion.div
                     key={c.id}
-                    initial={still ? false : { x: start.x - side * start.step, y: start.y, scale: start.scale }}
+                    initial={still || back.current ? false : { x: start.x - side * start.step, y: start.y, scale: start.scale }}
                     animate={{ x: 0, y: 0, scale: 1 }}
                     transition={{ type: "spring", stiffness: 170, damping: 21, delay: i * 0.05 }}
                     className="relative"
                     style={{ zIndex: open.has(c.id) ? 1 : 2, gridColumnStart: i + 1, gridRowStart: r + 1 }}
                   >
-                    <HoloCard card={c} open={open.has(c.id)} still={still} onTurn={() => turn(c.id)} />
+                    <HoloCard
+                      card={c}
+                      open={open.has(c.id)}
+                      still={still}
+                      onTurn={() => turn(c.id)}
+                      onContextMenu={(e) =>
+                        open.has(c.id)
+                          ? menu(e, c.path, { packs: opened, count: two ? 2 : 1, open: [...open] })
+                          : e.preventDefault()
+                      }
+                    />
                     <div
                       className={cn(
                         "relative text-center transition-opacity duration-300",
@@ -479,12 +516,12 @@ export function PackOpening({
                   <Button variant="outline" onClick={onClose}>
                     {t("Done")}
                   </Button>
-                  {packs > 0 && (
+                  {packs > 0 && !dry && (
                     <Button variant={two && packs > 1 ? "outline" : "primary"} onClick={() => next(false)}>
                       {tp("Next pack ({n} left)", packs)}
                     </Button>
                   )}
-                  {packs > 1 && (
+                  {packs > 1 && !dry && (
                     <Button
                       variant={two ? "primary" : "outline"}
                       className="px-3 tabular-nums"
@@ -496,11 +533,28 @@ export function PackOpening({
                     </Button>
                   )}
                 </div>
-                {polish > 0 && (
-                  <p className="flex items-center gap-2 text-sm font-medium text-zinc-100">
-                    <Gem className="h-4 w-4" />
-                    {tf("The pack also held a foil polish (+{n})", { n: polish })}
+                {dry && (
+                  <p className="text-sm text-zinc-200">
+                    {status.onlyTypes.length
+                      ? t("You have every card of these creator types in every foil.")
+                      : t("You have every card in every foil.")}
                   </p>
+                )}
+                {(polish > 0 || gold > 0) && (
+                  <div className="flex flex-wrap justify-center gap-x-6 gap-y-1 text-sm font-medium text-zinc-100">
+                    {gold > 0 && (
+                      <p className="flex items-center gap-2">
+                        <Gift className="h-4 w-4 text-[#f6c453]" />
+                        {tf("Gold brings another pack (+{n})", { n: gold })}
+                      </p>
+                    )}
+                    {polish > 0 && (
+                      <p className="flex items-center gap-2">
+                        <Gem className="h-4 w-4" />
+                        {tf("The pack also held a foil polish (+{n})", { n: polish })}
+                      </p>
+                    )}
+                  </div>
                 )}
               </>
             )}

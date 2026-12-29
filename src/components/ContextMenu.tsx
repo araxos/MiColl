@@ -88,6 +88,7 @@ export function ContextMenu({
 
   return (
     <div
+      data-menu-open=""
       className="fixed inset-0 z-[100]"
       onClick={onClose}
       onContextMenu={(e) => {

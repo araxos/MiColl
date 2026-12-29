@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { HoloIcon } from "@/components/HoloPicture";
+import { cardsSpotPath } from "@/lib/cardsSpot";
 import { Gift, GripVertical, LayoutDashboard, NotebookPen, Settings, Tags, Trophy, Wallpaper } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { AppLogo } from "@/components/AppLogo";
@@ -367,7 +368,7 @@ function PageList({ onPick }: { onPick?: () => void }) {
             if (go) go();
             else if (pathname === path) scrollPageToTop();
             else if (path === "/" && aside) returnToDashboard();
-            else navigate(path);
+            else navigate(path === "/cards" && !onCards ? cardsSpotPath() : path);
           }}
           className="side-item relative flex h-9 w-full shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap rounded-lg px-2 text-left text-sm font-medium"
         >

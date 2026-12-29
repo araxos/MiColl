@@ -24,6 +24,7 @@ import { listen } from "@tauri-apps/api/event";
 import { BulkVersionsDialog } from "@/components/BulkVersionsDialog";
 import { useData } from "@/store";
 import { useActions } from "@/actions";
+import { galleryAsk, galleryAskDone } from "@/lib/galleryAsk";
 import { useSlideshowMenu } from "@/components/AddToSlideshow";
 import { useWishItem } from "@/lib/wishes";
 import { KEEP_FOLDERS_KEY, folderPathOf, setRewardCover, exportFiles, createReward, createMissingReward, importWishCover, moveRewards, mergeRewards, setWallpaperSlideshow, getSetting, setSetting, sdAvailable, sdMark, sdBackupDrop, setRewardCollabs, setRewardsExtra, setRewardsPartial, setRewardsTier, setRewardsAccess, setRewardNotes, setRewardsCardNote, CARD_NOTE_MAX, changeRewardsTags, rewardVersionCount, deleteRewardVersions, bulkVersionsPlan, bulkVersionsAdd, type BulkVersionPlan, type MoveProgress, type SdMode } from "@/api/library";
@@ -124,7 +125,7 @@ export function RewardGrid({
   const t = useT();
   const tf = useTf();
   const tp = useTp();
-  const { artists, refresh, backed, markRewardSeen } = useData();
+  const { artists, refresh, backed, markRewardSeen, imagesLoaded } = useData();
   // each reward's creator and platform (a collab's borrowed copy: its owner's)
   const owners = useMemo(() => {
     const m = new Map<string, { artist: Artist; platform: string }>();
@@ -173,6 +174,7 @@ export function RewardGrid({
   const [viewer, setViewer] = useState<{
     items: ViewerItem[];
     index: number;
+    exact?: boolean;
     coverTargets?: CoverTargets;
   } | null>(null);
 
@@ -527,19 +529,19 @@ export function RewardGrid({
   // "this reward is on the unplugged MiSD disk" notice
   const [sdNotice, setSdNotice] = useState<{ title: string; volume: string } | null>(null);
 
-  const openReward = (r: Reward, monthId: string) => {
+  const openReward = (r: Reward, monthId: string, file?: string) => {
     // MiSD rewards only open while the disk is connected
     if (r.sdVolume) {
       const vol = r.sdVolume;
       sdAvailable()
-        .then((ok) => (ok ? reallyOpenReward(r, monthId) : setSdNotice({ title: r.title, volume: vol })))
+        .then((ok) => (ok ? reallyOpenReward(r, monthId, file) : setSdNotice({ title: r.title, volume: vol })))
         .catch(() => setSdNotice({ title: r.title, volume: vol }));
       return;
     }
-    reallyOpenReward(r, monthId);
+    reallyOpenReward(r, monthId, file);
   };
 
-  const reallyOpenReward = (r: Reward, monthId: string) => {
+  const reallyOpenReward = (r: Reward, monthId: string, file?: string) => {
     // opening it clears "new" (through the store so it stays cleared)
     if (r.fresh) markRewardSeen(r.id);
     // reward folder files first, then subfolders (A-Z), with the subfolder on each image
@@ -563,14 +565,26 @@ export function RewardGrid({
       : [{ id: r.id, title: r.title, src: "", path: r.cover }];
     // borrowed rewards / collab-only months can't get a cover here
     const virtual = !!r.collabFrom || isVirtualMonthId(monthId);
+    const at = file ? vItems.findIndex((v) => v.path === file) : -1;
     setViewer({
       items: vItems,
-      index: 0,
+      index: Math.max(0, at),
+      exact: at >= 0,
       coverTargets: virtual
         ? undefined
         : { rewardId: r.id, periodId: monthId, artistId, shapeScope, shapeKey },
     });
   };
+
+  // "Go to folder" of a holo card: this reward opens at that picture, once its files are known
+  useEffect(() => {
+    const ask = galleryAsk();
+    const it = ask && items.find((x) => x.monthId === ask.month && x.reward.id === ask.reward);
+    if (!it || (artistId && !imagesLoaded(artistId))) return;
+    galleryAskDone();
+    openReward(it.reward, it.monthId, ask.path);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, artistId, imagesLoaded]);
 
   /* ---- selection by click (in select mode) -------------------------- */
   const clickSelect = (e: React.MouseEvent, index: number) => {
@@ -1676,6 +1690,7 @@ export function RewardGrid({
           <ImageViewer
             items={viewer.items}
             startIndex={viewer.index}
+            exact={viewer.exact}
             coverTargets={viewer.coverTargets}
             onClose={() => setViewer(null)}
           />

@@ -311,12 +311,15 @@ const HOLO_PREVIEW_MS = 1400;
 export function ImageViewer({
   items: rawItems,
   startIndex,
+  exact = false,
   onClose,
   coverTargets,
   onGoToFolder,
 }: {
   items: ViewerItem[];
   startIndex: number;
+  /** startIndex is that very picture, also when it's 0 (else 0 = the first one as sorted). */
+  exact?: boolean;
   onClose: () => void;
   /** If set, the right-click menu offers "Set as ... cover". */
   coverTargets?: CoverTargets;
@@ -405,9 +408,9 @@ export function ImageViewer({
   // until the user navigates, stay on the first image of the sort.
   // after that, stay on the viewed image when re-sorting.
   // A caller that asked for a specific image counts as already placed.
-  const placedRef = useRef(startIndex > 0);
+  const placedRef = useRef(exact || startIndex > 0);
   const currentIdRef = useRef<string | undefined>(
-    startIndex > 0 ? rawItems[startIndex]?.id : undefined,
+    exact || startIndex > 0 ? rawItems[startIndex]?.id : undefined,
   );
   // jump to this id the next time items change (after "Save a copy")
   const focusIdRef = useRef<string | null>(null);

@@ -11,9 +11,13 @@
 //!   A new card is likelier than one that comes again (`new_chance`).
 //! - With "only portrait pictures" on, landscape ones without a card aren't in the game at
 //!   all, and the pulled ones don't come again. What was pulled already stays.
-//! - Wishes: with all 5 places taken every card has a 1 % chance to be one of them, and
-//!   the 100th card since the last hit is one for sure. With fewer the count rests. A wish
+//! - Wishes: with all 5 places taken every card can be one of them (`wish_chance`), and
+//!   the 300th card since the last hit is one for sure. With fewer the count rests. A wish
 //!   stays when it came true, until its card has every foil.
+//! - The phone gets up to 3 packs along, drawn here and closed (`give_phone`). They come
+//!   from the same packs, their cards can't be drawn again, and the phone says later which
+//!   ones it opened. They can be taken back at any time (`take_back`), then they're opened
+//!   here: what's in them never changes.
 //! - A card belongs to its picture: the path goes along with every rename and move
 //!   (db::PATH_COLUMNS), and by its fingerprint it's found again wherever the file
 //!   comes back (`rejoin`). A deleted picture's card waits, unseen, until then.
@@ -39,13 +43,14 @@ const BONUS_EVERY: usize = 20_000;
 const BONUS_MAX: i64 = 5;
 const START_EXTRA: i64 = 2;
 const START_POLISH: i64 = 1;
-/// A gift for the first release with holo cards, once for everyone who has it. The next
-/// version is one of these two; the first one is what development runs as (it was released
-/// without the cards). Later versions give nothing.
+/// A gift with the first release that has holo cards, once for everyone who has it.
+/// Later versions give nothing.
 const GIFT: i64 = 50;
-const GIFT_IN: [&str; 3] = ["0.15.1", "0.15.2", "0.16.0"];
+const GIFT_IN: &str = "0.16.0";
 /// Every this many opened packs hold a polish.
 const POLISH_EVERY: i64 = 50;
+/// Every gold card, pulled or polished, brings so many packs.
+const FOR_GOLD: i64 = 1;
 /// ... and in any other one with this chance per card (of 1000)
 const POLISH_CHANCE: u32 = 1;
 /// The card since the last hit that is a wish for sure. Until WISH_RISES the chance stays
@@ -85,6 +90,13 @@ pub fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
     let _ = conn.execute("ALTER TABLE holo_packs ADD COLUMN misses INTEGER", []);
     // the gift: 0 = not given, 1 = given, 2 = the window told about it
     let _ = conn.execute("ALTER TABLE holo_state ADD COLUMN gift INTEGER NOT NULL DEFAULT 0", []);
+    // a pack the phone took along: which phone, the pack's name there, and if it was taken
+    // back (the name isn't the id: after an old backup an id can be another pack)
+    let _ = conn.execute("ALTER TABLE holo_packs ADD COLUMN phone TEXT", []);
+    let _ = conn.execute("ALTER TABLE holo_packs ADD COLUMN code TEXT", []);
+    let _ = conn.execute("ALTER TABLE holo_packs ADD COLUMN back INTEGER NOT NULL DEFAULT 0", []);
+    // when its last card was turned over (unix seconds; before this was noted: NULL)
+    let _ = conn.execute("ALTER TABLE holo_packs ADD COLUMN seen INTEGER", []);
     Ok(())
 }
 
@@ -238,7 +250,7 @@ pub fn give_packs(conn: &Connection, n: i64) -> rusqlite::Result<()> {
 
 /// The packs of the release, if this version gives them and they didn't come yet.
 pub fn give_gift(conn: &Connection, version: &str) -> rusqlite::Result<()> {
-    if GIFT_IN.contains(&version) {
+    if version == GIFT_IN {
         conn.execute("UPDATE holo_state SET extra = extra + ?1, gift = 1 WHERE gift = 0", params![GIFT])?;
     }
     Ok(())
@@ -296,15 +308,19 @@ fn kinds_of(kind: Option<&str>) -> Vec<&'static str> {
     if of.is_empty() { vec![NO_KIND] } else { of }
 }
 
-/// How many pictures on show each type has.
+/// How many pictures on show each type has, copies once.
 fn type_counts(conn: &Connection, library: &[Picture], sfw: bool) -> rusqlite::Result<Vec<TypeCount>> {
     let mut stmt = conn.prepare("SELECT id, kind FROM artists")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, kinds_of(r.get::<_, Option<String>>(1)?.as_deref()))))?;
     let of: HashMap<i64, Vec<&'static str>> = rows.collect::<rusqlite::Result<_>>()?;
+    let twins = twins(conn)?;
+    let mut prints = HashSet::new();
     let mut n: HashMap<&str, usize> = HashMap::new();
     for p in on_show_of(library, sfw) {
         for k in of.get(&p.creator).into_iter().flatten() {
-            *n.entry(*k).or_default() += 1;
+            if twins.get(&p.path).is_none_or(|t| prints.insert((*k, t))) {
+                *n.entry(*k).or_default() += 1;
+            }
         }
     }
     Ok(KINDS.iter().filter_map(|k| n.get(k).map(|&pictures| TypeCount { kind: k.to_string(), pictures })).collect())
@@ -661,6 +677,21 @@ pub fn open_pack(
     let library = library(conn)?;
     give_daily(conn, today, daily_bonus(counted(conn, &library)?))?;
     let tx = conn.unchecked_transaction()?;
+    let pack = draw_pack(&tx, key, &library, at, sfw, theme, rng)?;
+    tx.commit()?;
+    Ok(pack)
+}
+
+/// ... inside the transaction `tx`.
+fn draw_pack(
+    tx: &Connection,
+    key: Option<[u8; 32]>,
+    library: &[Picture],
+    at: i64,
+    sfw: bool,
+    theme: Option<&str>,
+    rng: &mut impl Rng,
+) -> Result<Pack, No> {
     // the daily ones first, only they stop coming at a limit
     let took = tx.execute(
         "UPDATE holo_state SET extra = extra - (daily = 0), daily = daily - (daily > 0), opened = opened + 1
@@ -674,10 +705,10 @@ pub fn open_pack(
         tx.query_row("SELECT opened, misses FROM holo_state", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
 
     let mut drives = Drives::default();
-    let Pool { mut left, mut again, .. } = pool(&tx, &library, sfw)?;
+    let Pool { mut left, mut again, .. } = pool(tx, library, sfw)?;
     left.retain(|p| drives.there(p));
     again.retain(|p| drives.there(p));
-    let all_wishes = wishes(&tx)?;
+    let all_wishes = wishes(tx)?;
     let mut wished: Vec<String> =
         all_wishes.iter().map(|w| w.1.clone())            .filter(|p| (left.contains(p) || again.contains(p)) && Path::new(p).exists()).collect();
     // all places taken (or as many as there are cards left)
@@ -709,10 +740,10 @@ pub fn open_pack(
                 wished.retain(|p| p != &path);
             }
             let Some(print) = of_file(Path::new(&path), key) else { continue };
-            if is_wide(&tx, &path, key)? {
+            if is_wide(tx, &path, key)? {
                 continue;
             }
-            let card = card_at(&tx, &path, &print)?;
+            let card = card_at(tx, &path, &print)?;
             match card {
                 Some((_, _, false)) => continue,
                 Some((id, foils, _)) => break Some((path, print, Some((id, foils)))),
@@ -745,8 +776,7 @@ pub fn open_pack(
     }
     tx.execute("UPDATE holo_packs SET polish = ?2 WHERE id = ?1", params![pack, polish])?;
     tx.execute("UPDATE holo_state SET misses = ?1, polish = polish + ?2", params![misses, polish])?;
-    let cards = cards_of(&tx, pack)?;
-    tx.commit()?;
+    let cards = cards_of(tx, pack)?;
     Ok(Pack { id: pack, cards, polish })
 }
 
@@ -829,12 +859,66 @@ pub fn mine(conn: &Connection, sfw: bool) -> rusqlite::Result<Vec<Card>> {
     rows.filter(|c| c.as_ref().map_or(true, |c| shown.contains(&c.id))).collect()
 }
 
+/// A card as it came out of a pack.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Pull {
+    /// The pull's own name: a card can come several times.
+    pub pull: String,
+    /// unix seconds
+    pub at: i64,
+    /// (with the foil it came in)
+    #[serde(flatten)]
+    pub card: Card,
+}
+
+/// The last `most` cards that were pulled, the newest first, also the ones that came again.
+/// Only those whose picture is on show.
+pub fn recent(conn: &Connection, sfw: bool, most: usize) -> rusqlite::Result<Vec<Pull>> {
+    let shown: HashSet<String> = slots(conn, sfw)?.into_iter().filter_map(|s| s.card).map(|c| c.0).collect();
+    // (the first foil of a card is the one it was drawn with)
+    let mut pulls = conn.prepare(
+        "SELECT x.pack, x.pos, x.card, x.foil, x.wish, x.again, IFNULL(p.seen, p.at) AS t
+           FROM (SELECT pack, pos, id AS card, foils AS foil, wish, 0 AS again FROM holo_cards
+                 UNION ALL SELECT pack, pos, card, foil, wish, 1 FROM holo_again) x
+           JOIN holo_packs p ON p.id = x.pack
+          WHERE p.revealed = 1 ORDER BY t DESC, x.pack DESC, x.pos",
+    )?;
+    let mut one = conn.prepare(&format!("{CARDS} WHERE c.id = ?1"))?;
+    let mut rows = pulls.query([])?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        if out.len() == most {
+            break;
+        }
+        let id: String = r.get(2)?;
+        if !shown.contains(&id) {
+            continue;
+        }
+        let Some(card) = one.query_row(params![id], card_of).optional()? else { continue };
+        let foil = split(&r.get::<_, String>(3)?).into_iter().next().unwrap_or(card.foil);
+        out.push(Pull {
+            pull: format!("{}-{}", r.get::<_, i64>(0)?, r.get::<_, i64>(1)?),
+            at: r.get(6)?,
+            card: Card { foil, wish: r.get(4)?, again: r.get(5)?, ..card },
+        });
+    }
+    Ok(out)
+}
+
 /// The oldest opened packs whose cards weren't all turned over (MiColl was closed), as many
 /// as can be opened at once. One with a picture that's hidden now waits until it's on show again.
 fn unrevealed(conn: &Connection, sfw: bool) -> rusqlite::Result<Vec<Pack>> {
+    closed(conn, sfw, None, AT_ONCE)
+}
+
+/// The closed packs of a phone, or (None) the ones that are opened here.
+fn closed(conn: &Connection, sfw: bool, phone: Option<&str>, most: usize) -> rusqlite::Result<Vec<Pack>> {
     let packs: Vec<(i64, i64)> = {
-        let mut stmt = conn.prepare("SELECT id, polish FROM holo_packs WHERE revealed = 0 ORDER BY id")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let mut stmt = conn.prepare(
+            "SELECT id, polish FROM holo_packs
+              WHERE revealed = 0 AND CASE WHEN back = 1 THEN NULL ELSE phone END IS ?1 ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![phone], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
     let mut out = Vec::new();
@@ -847,7 +931,7 @@ fn unrevealed(conn: &Connection, sfw: bool) -> rusqlite::Result<Vec<Pack>> {
         // (a deleted picture hides nothing)
         if cards.iter().all(|c| c.creator.is_none() || shown.contains(&c.path)) {
             out.push(Pack { id, cards, polish });
-            if out.len() == AT_ONCE {
+            if out.len() == most {
                 break;
             }
         }
@@ -860,7 +944,19 @@ fn unrevealed(conn: &Connection, sfw: bool) -> rusqlite::Result<Vec<Pack>> {
 pub fn revealed(conn: &Connection, pack: i64) -> rusqlite::Result<()> {
     let rank = |f: &str| if f == GOLD { 2 } else { (f != RAINBOW) as i32 };
     let tx = conn.unchecked_transaction()?;
-    if tx.execute("UPDATE holo_packs SET revealed = 1 WHERE id = ?1 AND revealed = 0", params![pack])? > 0 {
+    let first = tx.execute(
+        "UPDATE holo_packs SET revealed = 1, seen = CAST(strftime('%s', 'now') AS INTEGER) WHERE id = ?1 AND revealed = 0",
+        params![pack],
+    )?;
+    if first > 0 {
+        // (now, not when it was drawn: the number of packs would tell what's inside)
+        let gold: i64 = tx.query_row(
+            "SELECT (SELECT COUNT(*) FROM holo_cards WHERE pack = ?1 AND foils = ?2)
+                  + (SELECT COUNT(*) FROM holo_again WHERE pack = ?1 AND foil = ?2)",
+            params![pack, GOLD],
+            |r| r.get(0),
+        )?;
+        give_packs(&tx, gold * FOR_GOLD)?;
         for (_, id, new, _) in came_again(&tx, pack)? {
             let now = tx.query_row("SELECT foil, foils FROM holo_cards WHERE id = ?1", params![id], |r| {
                 Ok((r.get::<_, String>(0)?, split(&r.get::<_, String>(1)?)))
@@ -875,6 +971,114 @@ pub fn revealed(conn: &Connection, pack: i64) -> rusqlite::Result<()> {
         drop_full_wishes(&tx)?;
     }
     tx.commit()
+}
+
+/* ---- packs for the phone ----------------------------------------------------- */
+
+/// So many closed packs a phone has along at most.
+pub const FOR_PHONE: usize = 3;
+
+/// The closed packs that are on a phone right now.
+const AWAY: &str = "revealed = 0 AND back = 0 AND phone IS NOT NULL";
+
+/// Give the phone packs until it has `want` closed ones (also the ones it can't show right
+/// now count). Every new one is drawn like any other. Fine when there are fewer.
+#[allow(clippy::too_many_arguments)]
+pub fn give_phone(
+    conn: &Connection,
+    key: Option<[u8; 32]>,
+    today: i64,
+    at: i64,
+    sfw: bool,
+    theme: Option<&str>,
+    phone: &str,
+    want: usize,
+    rng: &mut impl Rng,
+) -> rusqlite::Result<()> {
+    let has: i64 =
+        conn.query_row(&format!("SELECT COUNT(*) FROM holo_packs WHERE {AWAY} AND phone = ?1"), params![phone], |r| r.get(0))?;
+    let library = library(conn)?;
+    give_daily(conn, today, daily_bonus(counted(conn, &library)?))?;
+    for _ in has as usize..want.min(FOR_PHONE) {
+        // (drawn and given together, else a closed pack would wait here)
+        let tx = conn.unchecked_transaction()?;
+        match draw_pack(&tx, key, &library, at, sfw, theme, rng) {
+            Ok(pack) => {
+                let code = format!("{:016x}", rng.gen::<u64>());
+                tx.execute("UPDATE holo_packs SET phone = ?2, code = ?3 WHERE id = ?1", params![pack.id, phone, code])?;
+                tx.commit()?;
+            }
+            Err(No::Packs | No::Cards) => break,
+            Err(No::Db(e)) => return Err(rusqlite::Error::InvalidParameterName(e)),
+        }
+    }
+    Ok(())
+}
+
+/// The phone's closed packs with their names there. One with a picture that's hidden now
+/// waits here until it's on show again.
+pub fn on_phone(conn: &Connection, sfw: bool, phone: &str) -> rusqlite::Result<Vec<(String, Pack)>> {
+    let mut out = Vec::new();
+    for pack in closed(conn, sfw, Some(phone), usize::MAX)? {
+        out.push((conn.query_row("SELECT code FROM holo_packs WHERE id = ?1", params![pack.id], |r| r.get(0))?, pack));
+    }
+    Ok(out)
+}
+
+/// The phone opened this pack (it may have been taken back since). False = it isn't one
+/// that phone has closed.
+pub fn opened_on_phone(conn: &Connection, phone: &str, code: &str) -> rusqlite::Result<bool> {
+    let pack: Option<i64> = conn
+        .query_row("SELECT id FROM holo_packs WHERE phone = ?1 AND code = ?2 AND revealed = 0", params![phone, code], |r| r.get(0))
+        .optional()?;
+    let Some(pack) = pack else { return Ok(false) };
+    revealed(conn, pack)?;
+    Ok(true)
+}
+
+/// Take all packs back from the phones, they're opened here now. Returns how many.
+pub fn take_back(conn: &Connection) -> rusqlite::Result<usize> {
+    conn.execute(&format!("UPDATE holo_packs SET back = 1 WHERE {AWAY}"), [])
+}
+
+/// The picture of a card that was turned over or is on a phone.
+pub fn picture_of(conn: &Connection, card: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row("SELECT file_path FROM holo_cards WHERE id = ?1", params![card], |r| r.get(0)).optional()
+}
+
+/// How many are on phones, and the polishes in them (nobody has seen those yet).
+fn away(conn: &Connection) -> rusqlite::Result<(i64, i64)> {
+    conn.query_row(&format!("SELECT COUNT(*), IFNULL(SUM(polish), 0) FROM holo_packs WHERE {AWAY}"), [], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })
+}
+
+/// The cards since the last wish, as far as the packs that were turned over tell: what a
+/// closed one brought isn't in it, so the count never gives away what's inside.
+fn misses_shown(conn: &Connection) -> rusqlite::Result<i64> {
+    let now: i64 = conn.query_row("SELECT misses FROM holo_state", [], |r| r.get(0))?;
+    // from the oldest closed pack on: (the count before it, turned over, a wish in it)
+    let packs: Vec<(i64, bool, bool)> = conn
+        .prepare(
+            "SELECT IFNULL(misses, ?1), revealed,
+                    EXISTS(SELECT 1 FROM holo_cards c WHERE c.pack = p.id AND c.wish = 1)
+                    OR EXISTS(SELECT 1 FROM holo_again g WHERE g.pack = p.id AND g.wish = 1)
+               FROM holo_packs p WHERE id >= (SELECT MIN(id) FROM holo_packs WHERE revealed = 0) ORDER BY id",
+        )?
+        .query_map(params![now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let Some(first) = packs.first() else { return Ok(now) };
+    let mut shown = first.0;
+    for (i, (before, open, hit)) in packs.iter().enumerate() {
+        let after = packs.get(i + 1).map_or(now, |p| p.0);
+        match (open, hit) {
+            (true, true) => shown = after,
+            (true, false) => shown += (after - before).max(0),
+            _ => {}
+        }
+    }
+    // (a wish still lies in a closed one, so it can go on past the sure one)
+    Ok(shown.min(WISH_AT - 1))
 }
 
 /* ---- foils ------------------------------------------------------------------- */
@@ -916,11 +1120,15 @@ pub fn polish(conn: &Connection, card: &str, rng: &mut impl Rng) -> Result<Strin
         None if gold => GOLD,
         None => return Err("This card has every foil.".into()),
     };
-    if tx.execute("UPDATE holo_state SET polish = polish - 1 WHERE polish > 0", []).map_err(e)? == 0 {
+    let unseen = away(&tx).map_err(e)?.1;
+    if tx.execute("UPDATE holo_state SET polish = polish - 1 WHERE polish > ?1", params![unseen]).map_err(e)? == 0 {
         return Err("There's no polish left.".into());
     }
     has.push(new.into());
     tx.execute("UPDATE holo_cards SET foil = ?2, foils = ?3 WHERE id = ?1", params![card, new, has.join(",")]).map_err(e)?;
+    if new == GOLD {
+        give_packs(&tx, FOR_GOLD).map_err(e)?;
+    }
     drop_full_wishes(&tx).map_err(e)?;
     tx.commit().map_err(e)?;
     Ok(new.into())
@@ -1048,6 +1256,8 @@ pub struct Status {
     pub pulled: usize,
     /// the opened packs that weren't turned over completely
     pub pending: Vec<Pack>,
+    /// the closed packs that are on the phone (not in `packs`)
+    pub on_phone: i64,
     /// the pack press (a finished pack in it isn't one of `packs`)
     pub press: crate::press::Press,
 }
@@ -1085,8 +1295,9 @@ pub fn status(conn: &Connection, today: i64, sfw: bool, covers: &Path) -> rusqli
     }
     let reachable = can_come().filter(|p| drives.there(p)).take(WISHES).count();
     let (types, only_types) = (type_counts(conn, &library, sfw)?, only_types(conn)?);
-    let state = "SELECT daily, extra, polish, opened,
-                        IFNULL((SELECT misses FROM holo_packs WHERE revealed = 0 ORDER BY id LIMIT 1), misses) FROM holo_state";
+    let (on_phone, unseen) = away(conn)?;
+    let misses = misses_shown(conn)?;
+    let state = "SELECT daily, extra, polish, opened FROM holo_state";
     conn.query_row(state, [], |r| {
         let (daily, extra): (i64, i64) = (r.get(0)?, r.get(1)?);
         Ok(Status {
@@ -1096,12 +1307,12 @@ pub fn status(conn: &Connection, today: i64, sfw: bool, covers: &Path) -> rusqli
             daily_bonus: bonus,
             pictures,
             next_bonus: next_bonus(pictures),
-            polish: r.get(2)?,
+            polish: (r.get::<_, i64>(2)? - unseen).max(0),
             opened: r.get(3)?,
             resting_slots: resting,
             wishes: usable,
             wishes_needed: reachable,
-            misses: r.get(4)?,
+            misses,
             wish_at: WISH_AT,
             wish_rises: WISH_RISES,
             wish_hot: WISH_HOT,
@@ -1110,6 +1321,7 @@ pub fn status(conn: &Connection, today: i64, sfw: bool, covers: &Path) -> rusqli
             total: pool.total,
             pulled: pool.pulled,
             pending: unrevealed(conn, sfw)?,
+            on_phone,
             press: crate::press::status(conn)?,
         })
     })
@@ -1799,20 +2011,18 @@ mod tests {
     fn the_gift_of_the_release_comes_once() {
         let lib = Lib::new("gift", 30);
         let extra = || lib.conn.query_row("SELECT extra FROM holo_state", [], |r| r.get::<_, i64>(0)).unwrap();
-        for later in ["0.15.3", "0.16.1", "0.17.0", "1.0.0"] {
+        for later in ["0.15.1", "0.16.1", "0.17.0", "1.0.0"] {
             give_gift(&lib.conn, later).unwrap();
         }
         assert_eq!((extra(), tell_gift(&lib.conn).unwrap()), (0, 0));
-        give_gift(&lib.conn, "0.15.2").unwrap();
+        give_gift(&lib.conn, GIFT_IN).unwrap();
         assert_eq!(extra(), GIFT);
         // not again: the next start, the version after it, new tables, all cards given back
         ensure_tables(&lib.conn).unwrap();
-        for version in GIFT_IN {
-            give_gift(&lib.conn, version).unwrap();
-        }
+        give_gift(&lib.conn, GIFT_IN).unwrap();
         assert_eq!(extra(), GIFT);
         assert_eq!((tell_gift(&lib.conn).unwrap(), tell_gift(&lib.conn).unwrap()), (GIFT, 0));
-        give_gift(&lib.conn, "0.16.0").unwrap();
+        give_gift(&lib.conn, GIFT_IN).unwrap();
         assert_eq!((extra(), tell_gift(&lib.conn).unwrap()), (GIFT, 0));
         // on top of the start packs and the day's one
         assert_eq!(lib.status(1000).packs, GIFT + 3);
@@ -1988,6 +2198,195 @@ mod tests {
         ensure_tables(&lib.conn).unwrap();
         let s = lib.status(100);
         assert_eq!((s.misses, s.wish_at), (87, 300));
+    }
+
+    #[test]
+    fn a_gold_card_brings_a_pack() {
+        let lib = Lib::new("goldpack", 12);
+        lib.status(100);
+        lib.packs(9);
+        let packs = || lib.status(100).packs;
+        // a new gold one and one that came again in gold
+        let first = lib.open(&mut rng(1)).unwrap();
+        lib.conn.execute("UPDATE holo_cards SET foil = 'prism', foils = 'prism'", []).unwrap();
+        let before = packs();
+        revealed(&lib.conn, first.id).unwrap();
+        assert_eq!(packs(), before, "none without gold");
+        let second = lib.open(&mut rng(2)).unwrap();
+        let fresh = second.cards.iter().find(|c| !c.again).unwrap().id.clone();
+        lib.conn.execute("UPDATE holo_cards SET foil = 'prism', foils = 'prism'", []).unwrap();
+        lib.conn.execute("DELETE FROM holo_again", []).unwrap();
+        lib.conn.execute("UPDATE holo_cards SET foil = 'gold', foils = 'gold' WHERE id = ?1", params![fresh]).unwrap();
+        lib.conn
+            .execute("INSERT INTO holo_again(pack, pos, card, foil) VALUES(?1, 9, ?2, 'gold')", params![second.id, first.cards[0].id])
+            .unwrap();
+        let before = packs();
+        assert_eq!(before, packs(), "nothing tells before it's turned over");
+        revealed(&lib.conn, second.id).unwrap();
+        assert_eq!(packs(), before + 2);
+        revealed(&lib.conn, second.id).unwrap();
+        assert_eq!(packs(), before + 2, "only once");
+        // polished to gold: the last foil that's missing
+        let card = &first.cards[1].id;
+        lib.conn.execute("UPDATE holo_state SET polish = 2", []).unwrap();
+        lib.conn.execute("UPDATE holo_cards SET foils = 'prism,pearl,neon,blossoms' WHERE id = ?1", params![card]).unwrap();
+        let mut r = rng(1);
+        let one = polish(&lib.conn, card, &mut r).unwrap();
+        assert_eq!(packs(), before + 2 + (one == GOLD) as i64);
+        lib.conn.execute("UPDATE holo_cards SET foils = 'prism,pearl,neon,blossoms,embers' WHERE id = ?1", params![card]).unwrap();
+        let now = packs();
+        assert_eq!(polish(&lib.conn, card, &mut r).unwrap(), GOLD);
+        assert_eq!(packs(), now + 1);
+    }
+
+    #[test]
+    fn the_last_pulls_come_first() {
+        let lib = Lib::new("recent", 6);
+        lib.status(100);
+        lib.packs(5);
+        let first = lib.open(&mut rng(1)).unwrap();
+        assert!(recent(&lib.conn, false, 50).unwrap().is_empty(), "nothing before it's turned over");
+        revealed(&lib.conn, first.id).unwrap();
+        // one card is left, the others come again
+        let second = lib.open(&mut rng(2)).unwrap();
+        revealed(&lib.conn, second.id).unwrap();
+        lib.conn.execute("UPDATE holo_packs SET seen = 1000 + id", []).unwrap();
+        // what a card gets later doesn't change how it was pulled
+        polish(&lib.conn, &first.cards[0].id, &mut rng(3)).unwrap();
+        let all = recent(&lib.conn, false, 50).unwrap();
+        let of = |p: &Pack| p.cards.iter().map(|c| (c.id.clone(), c.foil.clone(), c.again)).collect::<Vec<_>>();
+        let got: Vec<_> = all.iter().map(|p| (p.card.id.clone(), p.card.foil.clone(), p.card.again)).collect();
+        assert_eq!(got, [of(&second), of(&first)].concat());
+        assert!(second.cards.iter().any(|c| c.again));
+        assert_eq!(all.iter().map(|p| &p.pull).collect::<HashSet<_>>().len(), all.len());
+        assert_eq!(recent(&lib.conn, false, 3).unwrap(), all[..3]);
+        // the time it was turned over counts, not when it was drawn (a phone's pack)
+        lib.conn.execute("UPDATE holo_packs SET seen = 5000 WHERE id = ?1", params![first.id]).unwrap();
+        assert_eq!(recent(&lib.conn, false, 1).unwrap()[0].card.id, first.cards[0].id);
+        // from before the time was noted: when it was drawn
+        lib.conn.execute("UPDATE holo_packs SET seen = NULL, at = 7", []).unwrap();
+        assert_eq!(recent(&lib.conn, false, 1).unwrap()[0].at, 7);
+        lib.conn.execute("UPDATE artists SET hidden = 1", []).unwrap();
+        assert!(recent(&lib.conn, false, 50).unwrap().is_empty());
+    }
+
+    fn phone(lib: &Lib, name: &str, want: usize, seed: u64) -> Vec<(String, Pack)> {
+        give_phone(&lib.conn, None, 100, 0, false, None, name, want, &mut rng(seed)).unwrap();
+        on_phone(&lib.conn, false, name).unwrap()
+    }
+
+    #[test]
+    fn a_phone_takes_closed_packs_along() {
+        let lib = Lib::new("phone", 60);
+        lib.status(100);
+        lib.packs(6);
+        let before = lib.status(100).packs;
+        let packs = phone(&lib, "phone-one", 9, 1);
+        assert_eq!(packs.len(), FOR_PHONE, "never more than three");
+        let s = lib.status(100);
+        assert_eq!((s.packs, s.on_phone, s.pending.len(), s.pulled), (before - 3, 3, 0, 0));
+        // asked again it's the same ones, nothing is drawn twice
+        assert_eq!(phone(&lib, "phone-one", 3, 2), packs);
+        assert_eq!(lib.status(100).packs, before - 3);
+        // what's in them isn't drawn here
+        let away: HashSet<String> = packs.iter().flat_map(|p| p.1.cards.iter().map(|c| c.id.clone())).collect();
+        let here = lib.open(&mut rng(3)).unwrap();
+        assert!(here.cards.iter().all(|c| !away.contains(&c.id)));
+        // a second phone has its own
+        let other = phone(&lib, "phone-two", 1, 4);
+        assert_eq!(other.len(), 1);
+        assert!(!opened_on_phone(&lib.conn, "phone-two", &packs[0].0).unwrap(), "not its pack");
+
+        // opened there: they're in the album, said twice it's once
+        assert!(opened_on_phone(&lib.conn, "phone-one", &packs[1].0).unwrap());
+        assert!(!opened_on_phone(&lib.conn, "phone-one", &packs[1].0).unwrap());
+        assert!(!opened_on_phone(&lib.conn, "phone-one", "made up").unwrap());
+        let s = lib.status(100);
+        assert_eq!((s.on_phone, s.pulled), (3, 5));
+        let mine: HashSet<String> = mine(&lib.conn, false).unwrap().into_iter().map(|c| c.id).collect();
+        assert!(packs[1].1.cards.iter().all(|c| mine.contains(&c.id)));
+        // and the next one takes its place
+        assert_eq!(phone(&lib, "phone-one", 3, 5).len(), 3);
+    }
+
+    #[test]
+    fn packs_come_back_from_a_phone() {
+        let lib = Lib::new("phoneback", 60);
+        lib.status(100);
+        lib.packs(6);
+        let packs = phone(&lib, "phone-one", 3, 1);
+        assert_eq!(take_back(&lib.conn).unwrap(), 3);
+        let s = lib.status(100);
+        assert_eq!((s.on_phone, s.pending.len()), (0, AT_ONCE));
+        assert_eq!(s.pending[0].cards, packs[0].1.cards, "the same cards");
+        assert!(on_phone(&lib.conn, false, "phone-one").unwrap().is_empty());
+        // the phone had opened one before it heard of it
+        assert!(opened_on_phone(&lib.conn, "phone-one", &packs[0].0).unwrap());
+        assert_eq!(lib.status(100).pending[0].cards, packs[1].1.cards);
+        // the other one is opened here, then the phone says it too
+        revealed(&lib.conn, packs[1].1.id).unwrap();
+        assert!(!opened_on_phone(&lib.conn, "phone-one", &packs[1].0).unwrap());
+        assert_eq!(lib.status(100).pulled, 10);
+    }
+
+    #[test]
+    fn a_phone_gets_no_more_than_there_is() {
+        let lib = Lib::new("phonefew", 7);
+        lib.status(100);
+        lib.packs(0);
+        lib.conn.execute("UPDATE holo_state SET daily = 1", []).unwrap();
+        assert_eq!(phone(&lib, "phone-one", 3, 1).len(), 1);
+        assert_eq!(lib.status(100).packs, 0);
+        // cards run out: no pack is lost for it
+        lib.packs(5);
+        let all = phone(&lib, "phone-one", 3, 2);
+        assert_eq!(all.iter().map(|p| p.1.cards.len()).sum::<usize>(), 7);
+        assert_eq!((all.len(), lib.status(100).packs), (2, 4));
+    }
+
+    #[test]
+    fn a_closed_pack_on_the_phone_gives_nothing_away() {
+        let lib = Lib::new("phonewish", 200);
+        lib.status(100);
+        for i in 0..WISHES {
+            lib.wish(&lib.dir.join(format!("{i:04}.jpg")).to_string_lossy());
+        }
+        lib.packs(20);
+        lib.conn.execute("UPDATE holo_state SET misses = 298, polish = 1", []).unwrap();
+        // the second card is the wish for sure
+        let packs = phone(&lib, "phone-one", 1, 1);
+        assert!(packs[0].1.cards.iter().any(|c| c.wish));
+        lib.conn.execute("UPDATE holo_packs SET polish = 1", []).unwrap();
+        lib.conn.execute("UPDATE holo_state SET polish = 2", []).unwrap();
+        let s = lib.status(100);
+        assert_eq!((s.misses, s.polish), (298, 1), "neither the wish nor the polish in it");
+        // packs opened here go on counting, up to the one before the sure one
+        let here = lib.open(&mut rng(2)).unwrap();
+        assert_eq!(lib.status(100).misses, 298);
+        revealed(&lib.conn, here.id).unwrap();
+        assert_eq!(lib.status(100).misses, if here.cards.iter().any(|c| c.wish) { lib.misses() } else { 299 });
+        // only the polish that was seen can be used
+        polish(&lib.conn, &here.cards[0].id, &mut rng(3)).unwrap();
+        assert!(polish(&lib.conn, &here.cards[1].id, &mut rng(3)).is_err());
+        opened_on_phone(&lib.conn, "phone-one", &packs[0].0).unwrap();
+        let s = lib.status(100);
+        assert_eq!((s.misses, s.polish), (lib.misses(), 1));
+    }
+
+    #[test]
+    fn hidden_pictures_wait_in_the_phones_pack() {
+        let lib = Lib::new("phonehidden", 10);
+        lib.status(100);
+        lib.packs(1);
+        lib.conn.execute("UPDATE holo_state SET daily = 0", []).unwrap();
+        assert_eq!(phone(&lib, "phone-one", 1, 1).len(), 1);
+        lib.conn.execute("UPDATE artists SET hidden = 1", []).unwrap();
+        lib.packs(3);
+        // it still counts, so no other one is drawn for it
+        assert!(phone(&lib, "phone-one", 1, 2).is_empty());
+        assert_eq!(lib.status(100).packs, 3);
+        lib.conn.execute("UPDATE artists SET hidden = 0", []).unwrap();
+        assert_eq!(phone(&lib, "phone-one", 1, 3).len(), 1);
     }
 
     #[test]
@@ -2565,9 +2964,10 @@ mod tests {
         let (cos, both, model) = (kind(2, "Cosplayer"), kind(3, "Cosplayer,Model"), kind(4, "Model"));
         let old = kind(5, "Artist-Animator");
         let plain = lib.picture(1, "plain.jpg", b"no type");
-        // the same file at a cosplayer and at one who is left out
+        // the same file at a cosplayer (there twice) and at one who is left out
         lib.picture(4, "copy_a.jpg", b"a copy");
         let copy = lib.picture(2, "copy_b.jpg", b"a copy");
+        lib.picture(2, "copy_c.jpg", b"a copy");
         lib.note_twins();
         let only = |t: &[&str]| set_types(&lib.conn, &t.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
         let can = || {

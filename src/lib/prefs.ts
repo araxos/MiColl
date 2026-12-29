@@ -58,6 +58,7 @@ const SYNCED = [
   "micoll.classIconOpacity",
   "micoll.playGifs",
   "micoll.coinSound",
+  "micoll.packSound",
   "micoll.comfy",
   "micoll.viewerAnim",
   "micoll.viewerStart",

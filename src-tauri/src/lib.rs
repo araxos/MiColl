@@ -8116,6 +8116,23 @@ async fn holo_mask(
     .map_err(|e| e.to_string())?
 }
 
+/// A mask for the phone's holo of a picture, as a PNG. The one of the viewer when it's there
+/// already, else it's made and kept like that one.
+fn phone_mask(data: &std::path::Path, cache: &std::path::Path, kind: thumbs::MaskKind, path: &str, key: Option<[u8; 32]>) -> Result<Vec<u8>, String> {
+    let small = thumbs::thumb_jpeg(cache, path, 1024, key)?;
+    let img = image::load_from_memory(&small).map_err(|e| e.to_string())?.to_rgba8();
+    let ratio = (img.width() as f64 * 1000.0 / img.height().max(1) as f64).round() as u32;
+    let kept = cache.join("previews");
+    if let Some(png) = thumbs::cached_mask(&kept, kind, path, ratio, key)? {
+        return Ok(png);
+    }
+    let mask = match kind {
+        thumbs::MaskKind::Depth => ai::depth(data, &img)?,
+        _ => ai::matte(data, &img)?,
+    };
+    thumbs::keep_mask(&kept, kind, path, ratio, key, mask)
+}
+
 /// The holo of a picture at rest, as a JPEG data URL. The window draws it once and hands
 /// it over to be kept (`image_b64`); without it only one that's there already. `look` =
 /// which foil, how strong.
@@ -8977,6 +8994,16 @@ async fn cards_mine(app: AppHandle, sfw: bool) -> Result<Vec<cards::Card>, Strin
     .map_err(map_err)?
 }
 
+/// The cards that were pulled last, the newest first (at most `most`).
+#[tauri::command]
+async fn cards_recent(app: AppHandle, sfw: bool, most: usize) -> Result<Vec<cards::Pull>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        cards::recent(&app.state::<Db>().conn(), cards_sfw(sfw), most.min(1000)).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
+}
+
 /// An import is done, its files are where they stay: every reward may hold a pack (luck.rs).
 #[tauri::command]
 fn cards_import_done(app: AppHandle) {
@@ -9040,6 +9067,14 @@ fn cards_revealed(app: AppHandle, db: State<Db>, packs: Vec<i64>) -> Result<(), 
         }
         achievements::check_cards(&conn);
     }
+    cards_changed(&app);
+    Ok(())
+}
+
+/// Take the closed packs back from the phone, they're opened here then.
+#[tauri::command]
+fn cards_phone_back(app: AppHandle, db: State<Db>) -> Result<(), String> {
+    cards::take_back(&db.conn()).map_err(map_err)?;
     cards_changed(&app);
     Ok(())
 }
@@ -15594,11 +15629,13 @@ pub fn run() {
             cards_album_page,
             cards_open_packs,
             cards_revealed,
+            cards_phone_back,
             cards_polish,
             cards_show_foil,
             cards_wish,
             cards_unwish,
             cards_mine,
+            cards_recent,
             cards_shining,
             cards_import_done,
             press_start,

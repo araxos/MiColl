@@ -14,6 +14,7 @@ import { HOLO_FOILS, type HoloFoil } from "@/lib/holoPicture";
 import { useHideNames } from "@/lib/hideNames";
 import { useT, useTf, useTp } from "@/lib/i18n";
 import { useOnScreen } from "@/lib/onScreen";
+import { playGold } from "@/lib/packSound";
 import { cn } from "@/lib/utils";
 import { CARD_WINDOW_EVENT, type CardWindowAsk } from "@/lib/wishes";
 import "./cards.css";
@@ -136,6 +137,7 @@ function Detail({
       await sleep(still ? 0 : 250);
       setOpen(true);
       setFresh(foil);
+      if (foil === "gold") playGold();
       await sleep(still ? 0 : 800);
     } catch (e) {
       setOpen(true);
@@ -209,12 +211,14 @@ function Detail({
           </div>
           <p aria-live="polite" className="mt-2.5 min-h-10 text-sm text-zinc-300">
             {fresh
-              ? tf("New: {foil}. The card shows it now.", { foil: t(FOIL_NAMES[fresh]) })
+              ? `${tf("New: {foil}. The card shows it now.", { foil: t(FOIL_NAMES[fresh]) })}${
+                  fresh === "gold" ? ` ${tf("Gold brings another pack (+{n})", { n: 1 })}` : ""
+                }`
               : full
                 ? t("This card has every foil.")
                 : left
                   ? t("Gives the card a random foil it doesn’t have yet, gold with a 1 % chance. The old ones stay.")
-                  : t("One is in every 10th pack, and sometimes in others too.")}
+                  : t("One is in every 50th pack, and sometimes in others too.")}
           </p>
         </div>
 

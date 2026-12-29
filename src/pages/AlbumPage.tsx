@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence } from "framer-motion";
-import { ChevronLeft, ChevronRight, Image as ImageIcon, LayoutGrid } from "lucide-react";
+import { ChevronLeft, ChevronRight, Image as ImageIcon, Images, LayoutGrid } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useActions } from "@/actions";
 import type { AlbumPlace } from "@/api/library";
@@ -11,6 +11,7 @@ import { ImageViewer, type ViewerItem } from "@/components/ImageViewer";
 import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/Button";
 import { useDialogTheme } from "@/lib/dialogTheme";
+import { useGoToFolder } from "@/lib/cardMenu";
 import { useAlbumPage, useCardsStatus } from "@/lib/holoCards";
 import { useT, useTf } from "@/lib/i18n";
 import { fileUrl } from "@/lib/tauri";
@@ -38,6 +39,7 @@ export function AlbumPage({ onLock }: { onLock?: () => void }) {
   const places = useAlbumPage(id);
   const { wish, unwish } = useWishes();
   const wishItem = useWishItem();
+  const goToFolder = useGoToFolder();
   const [all, setAll] = useState(showAll);
   const show = (on: boolean) => {
     showAll = on;
@@ -188,6 +190,11 @@ export function AlbumPage({ onLock }: { onLock?: () => void }) {
                           label: t("Open picture"),
                           icon: <ImageIcon className="h-4 w-4" />,
                           onClick: () => (p.card ? openPicture(p.path) : setViewer({ paths: [p.path], at: 0 })),
+                        },
+                        {
+                          label: t("Go to folder"),
+                          icon: <Images className="h-4 w-4" />,
+                          onClick: () => void goToFolder(p.path),
                         },
                         ...wishItem(p.path),
                       ])

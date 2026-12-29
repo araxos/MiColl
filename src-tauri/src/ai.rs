@@ -16,7 +16,8 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, TryLockError};
+use std::time::{Duration, Instant};
 
 /// LaMa input size (fixed by the export).
 const LAMA_NET: u32 = 512;
@@ -318,9 +319,93 @@ fn download_single(
 
 /* ---- cached ONNX sessions --------------------------------------------- */
 
-fn sessions() -> &'static Mutex<HashMap<&'static str, Session>> {
-    static S: OnceLock<Mutex<HashMap<&'static str, Session>>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(HashMap::new()))
+/// A model nobody used for this long is let go (together they hold up to 2 GB). Not much
+/// shorter: loading takes about 2 s, and batches pause between their pictures.
+const KEEP_FOR: Duration = Duration::from_secs(60);
+/// A run is going on when the sweeper comes: it looks again after this.
+const BUSY_AGAIN: Duration = Duration::from_secs(1);
+
+/// The loaded models with the end of their last run. Generic for the tests.
+struct Kept<T> {
+    list: HashMap<&'static str, (T, Instant)>,
+    keep_for: Duration,
+    /// A sweeper is there. It says goodbye under the lock, so a model that's loaded at that
+    /// moment either is seen by it or gets a new one.
+    sweeping: bool,
+}
+
+impl<T> Kept<T> {
+    fn new(keep_for: Duration) -> Self {
+        Kept { list: HashMap::new(), keep_for, sweeping: false }
+    }
+
+    /// Let go what's due at `now`. Returns how long until the next one is, None = nothing
+    /// is loaded any more.
+    fn sweep(&mut self, now: Instant) -> Option<Duration> {
+        let keep_for = self.keep_for;
+        self.list.retain(|_, (_, used)| !is_due(*used, now, keep_for));
+        self.list.values().map(|(_, used)| keep_for.saturating_sub(now.saturating_duration_since(*used))).min()
+    }
+}
+
+/// Last used at `used`: is it let go at `now`?
+fn is_due(used: Instant, now: Instant, keep_for: Duration) -> bool {
+    now.saturating_duration_since(used) >= keep_for
+}
+
+fn sessions() -> &'static Mutex<Kept<Session>> {
+    static S: OnceLock<Mutex<Kept<Session>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(Kept::new(KEEP_FOR)))
+}
+
+/// Run f with the kept `id`, made by `load` when it isn't there. The lock is held for the
+/// whole run, so nothing is let go meanwhile. Its time starts anew at the end of the run,
+/// also when that failed.
+fn with_kept<T: Send + 'static, R>(
+    kept: &'static Mutex<Kept<T>>,
+    id: &'static str,
+    load: impl FnOnce() -> Result<T, String>,
+    f: impl FnOnce(&mut T) -> Result<R, String>,
+) -> Result<R, String> {
+    let mut guard = kept.lock().map_err(|e| e.to_string())?;
+    if !guard.list.contains_key(id) {
+        let made = load()?;
+        guard.list.insert(id, (made, Instant::now()));
+    }
+    if !guard.sweeping {
+        let sweeper = std::thread::Builder::new().name("ai-sweeper".into()).spawn(move || sweeper(kept));
+        // (no thread to be had: the next run tries again)
+        guard.sweeping = sweeper.is_ok();
+    }
+    let (it, used) = guard.list.get_mut(id).expect("just inserted");
+    let out = f(it);
+    *used = Instant::now();
+    out
+}
+
+/// Lets models go when they're due, ends when none is left.
+fn sweeper<T>(kept: &Mutex<Kept<T>>) {
+    loop {
+        let wait = match kept.try_lock() {
+            Err(TryLockError::WouldBlock) => BUSY_AGAIN,
+            other => {
+                // (after a crashed run there's still something to let go)
+                let mut guard = match other {
+                    Ok(g) => g,
+                    Err(TryLockError::Poisoned(p)) => p.into_inner(),
+                    Err(TryLockError::WouldBlock) => unreachable!(),
+                };
+                match guard.sweep(Instant::now()) {
+                    Some(wait) => wait,
+                    None => {
+                        guard.sweeping = false;
+                        return;
+                    }
+                }
+            }
+        };
+        std::thread::sleep(wait);
+    }
 }
 
 /// Upscale (ESRGAN) and cut-out (IS-Net) run on the graphics card through DirectML (it
@@ -374,8 +459,8 @@ fn cpu_session(path: &Path) -> Result<Session, String> {
 }
 
 /// Load the model's session now (no-op when it's loaded already). The editor calls it
-/// before an AI step so the first run after the start can say "Loading AI model…"
-/// instead of sitting silent for seconds. Several-file models (Sd15) load per run.
+/// before an AI step so a run that has to load it (the first one, or after a pause, see
+/// KEEP_FOR) can say "Loading AI model…" instead of sitting silent for seconds. Several-file models (Sd15) load per run.
 pub fn warm(app_data: &Path, model: Model) -> Result<(), String> {
     if model.parts().is_some() {
         return Ok(());
@@ -383,7 +468,7 @@ pub fn warm(app_data: &Path, model: Model) -> Result<(), String> {
     with_session(app_data, model, |_| Ok(()))
 }
 
-/// Run f with the cached session for model (loads it the first time).
+/// Run f with the cached session for model (loads it when it isn't there).
 fn with_session<R>(
     app_data: &Path,
     model: Model,
@@ -392,12 +477,8 @@ fn with_session<R>(
     if !model_ready(app_data, model) {
         return Err("The AI model isn't downloaded yet.".into());
     }
-    let mut guard = sessions().lock().map_err(|e| e.to_string())?;
-    if !guard.contains_key(model.id()) {
-        let s = load_session(&model_path(app_data, model), !matches!(model, Model::Lama))?;
-        guard.insert(model.id(), s);
-    }
-    f(guard.get_mut(model.id()).expect("session just inserted"))
+    let load = || load_session(&model_path(app_data, model), !matches!(model, Model::Lama));
+    with_kept(sessions(), model.id(), load, f)
 }
 
 fn num_threads() -> usize {
@@ -1535,6 +1616,198 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::Arc;
+
+    /// Stands for a model, counts how many are loaded.
+    struct Fake(Arc<AtomicUsize>);
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, SeqCst);
+        }
+    }
+    struct Shelf {
+        kept: &'static Mutex<Kept<Fake>>,
+        there: Arc<AtomicUsize>,
+        loads: AtomicUsize,
+    }
+    impl Shelf {
+        fn new(keep_ms: u64) -> Shelf {
+            let kept = Box::leak(Box::new(Mutex::new(Kept::new(Duration::from_millis(keep_ms)))));
+            Shelf { kept, there: Arc::default(), loads: AtomicUsize::new(0) }
+        }
+        fn run<R>(&self, id: &'static str, f: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
+            let load = || {
+                self.loads.fetch_add(1, SeqCst);
+                self.there.fetch_add(1, SeqCst);
+                Ok(Fake(self.there.clone()))
+            };
+            with_kept(self.kept, id, load, |_| f())
+        }
+        fn there(&self) -> usize {
+            self.there.load(SeqCst)
+        }
+        fn used(&self, id: &str) -> Instant {
+            self.kept.lock().unwrap().list[id].1
+        }
+        fn wait_until_empty(&self) {
+            let t = Instant::now();
+            while self.there() > 0 || self.kept.lock().unwrap().sweeping {
+                assert!(t.elapsed() < Duration::from_secs(20), "never let go");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    #[test]
+    fn a_model_is_due_after_a_minute() {
+        let t = Instant::now();
+        let s = Duration::from_secs;
+        assert!(!is_due(t, t, KEEP_FOR));
+        assert!(!is_due(t, t + s(59), KEEP_FOR));
+        assert!(is_due(t, t + s(60), KEEP_FOR));
+        // (used after the clock was read)
+        assert!(!is_due(t + s(5), t, KEEP_FOR));
+    }
+
+    #[test]
+    fn each_model_has_its_own_minute() {
+        let t = Instant::now();
+        let s = Duration::from_secs;
+        let mut k = Kept::new(KEEP_FOR);
+        k.list.insert("isnet", (1, t));
+        k.list.insert("depth", (2, t + s(20)));
+        assert_eq!(k.sweep(t + s(59)), Some(s(1)));
+        assert_eq!(k.list.len(), 2);
+        assert_eq!(k.sweep(t + s(60)), Some(s(20)));
+        assert!(!k.list.contains_key("isnet") && k.list.contains_key("depth"));
+        assert_eq!(k.sweep(t + s(80)), None);
+        assert!(k.list.is_empty());
+    }
+
+    #[test]
+    fn a_run_starts_the_time_anew_also_when_it_fails() {
+        let shelf = Shelf::new(60_000);
+        let pause = || std::thread::sleep(Duration::from_millis(30));
+        shelf.run("a", || Ok(())).unwrap();
+        let first = shelf.used("a");
+        pause();
+        let mut started = None;
+        let failed: Result<(), String> = shelf.run("a", || {
+            started = Some(Instant::now());
+            pause();
+            Err("broken".into())
+        });
+        assert_eq!(failed.unwrap_err(), "broken");
+        // the end of the run counts, not its start
+        assert!(shelf.used("a") > first && shelf.used("a") >= started.unwrap() + Duration::from_millis(30));
+        assert_eq!(shelf.loads.load(SeqCst), 1);
+    }
+
+    #[test]
+    fn nothing_goes_while_a_run_is_on() {
+        let shelf = Shelf::new(40);
+        shelf.run("other", || Ok(())).unwrap();
+        // far over the time, and the sweeper comes by meanwhile
+        shelf
+            .run("a", || {
+                std::thread::sleep(Duration::from_millis(1300));
+                assert_eq!(shelf.there(), 2);
+                Ok(())
+            })
+            .unwrap();
+        shelf.wait_until_empty();
+        // and it's loaded again when it's wanted
+        assert_eq!(shelf.run("a", || Ok(7)).unwrap(), 7);
+        assert_eq!(shelf.loads.load(SeqCst), 3);
+        shelf.wait_until_empty();
+    }
+
+    #[test]
+    fn a_failed_load_keeps_nothing() {
+        let shelf = Shelf::new(20);
+        let r = with_kept(shelf.kept, "a", || Err("no file".into()), |_: &mut Fake| Ok(()));
+        assert_eq!(r.unwrap_err(), "no file");
+        let k = shelf.kept.lock().unwrap();
+        assert!(k.list.is_empty() && !k.sweeping);
+    }
+
+    /// Loads that fall on the moment the sweeper leaves, from several threads: whatever is
+    /// loaded has a sweeper, and in the end nothing stays.
+    #[test]
+    fn no_model_stays_without_a_sweeper() {
+        let shelf = Shelf::new(3);
+        std::thread::scope(|s| {
+            for (n, id) in ["a", "b", "c"].into_iter().enumerate() {
+                let shelf = &shelf;
+                s.spawn(move || {
+                    for i in 0..150u64 {
+                        shelf.run(id, || Ok(())).unwrap();
+                        let k = shelf.kept.lock().unwrap();
+                        assert!(k.list.is_empty() || k.sweeping);
+                        drop(k);
+                        std::thread::sleep(Duration::from_micros(2500 + (i * 37 + n as u64 * 211) % 1500));
+                    }
+                });
+            }
+        });
+        shelf.wait_until_empty();
+        assert!(shelf.loads.load(SeqCst) > 3, "it was never let go in between");
+    }
+
+    /// Load, run and let go again and again, on changing threads like in the app.
+    /// AI_BENCH_DATA = folder with models/, AI_BENCH_ROUNDS = how often.
+    #[test]
+    #[ignore]
+    fn models_come_and_go_many_times() {
+        let Ok(data) = std::env::var("AI_BENCH_DATA") else { return };
+        let data = PathBuf::from(data);
+        let rounds: u32 = std::env::var("AI_BENCH_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(20);
+        let img = RgbaImage::from_fn(300, 400, |x, y| image::Rgba([(x / 2) as u8, (y / 3) as u8, ((x ^ y) & 255) as u8, 255]));
+        for i in 0..rounds {
+            let (d, p) = (data.clone(), img.clone());
+            std::thread::spawn(move || matte(&d, &p).unwrap()).join().unwrap();
+            let (d, p) = (data.clone(), img.clone());
+            std::thread::spawn(move || depth(&d, &p).unwrap()).join().unwrap();
+            let left = std::thread::spawn(|| sessions().lock().unwrap().sweep(Instant::now() + KEEP_FOR)).join().unwrap();
+            assert_eq!(left, None);
+            eprintln!("round {i}");
+        }
+    }
+
+    /// The real models: let go, loaded again, the same result. AI_BENCH_DATA = folder with
+    /// models/, AI_BENCH_PIC = a picture.
+    #[test]
+    #[ignore]
+    fn a_model_that_was_let_go_gives_the_same_again() {
+        let (Ok(data), Ok(pic)) = (std::env::var("AI_BENCH_DATA"), std::env::var("AI_BENCH_PIC")) else { return };
+        let data = PathBuf::from(data);
+        let img = image::imageops::thumbnail(&image::open(pic).unwrap().to_rgba8(), 400, 400);
+        let hole = GrayImage::from_fn(400, 400, |x, y| image::Luma([if x > 50 && x < 120 && y > 300 && y < 340 { 255 } else { 0 }]));
+        let all = || {
+            let mut filled = img.clone();
+            inpaint_lama(&data, &mut filled, &hole).unwrap();
+            let up = upscale(&data, &img, 800, 800).unwrap();
+            (filled, up, matte(&data, &img).unwrap(), depth(&data, &img).unwrap())
+        };
+        let before = all();
+        let later = Instant::now() + KEEP_FOR;
+        {
+            let mut k = sessions().lock().unwrap();
+            assert_eq!((k.list.len(), k.sweeping), (4, true));
+            assert_eq!(k.sweep(later), None);
+        }
+        let after = all();
+        assert!(before.0 == after.0, "lama");
+        assert!(before.1 == after.1, "esrgan");
+        assert!(before.2 == after.2, "isnet");
+        assert!(before.3 == after.3, "depth");
     }
 }
 

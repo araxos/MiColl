@@ -1666,6 +1666,8 @@ export interface CardsStatus {
   pulled: number;
   /** The opened packs that weren't turned over completely (at most two). */
   pending: HoloPack[];
+  /** Closed packs the phone took along (not in `packs`). */
+  onPhone: number;
   press: PressStatus;
 }
 
@@ -1705,6 +1707,11 @@ export async function pressCollect(): Promise<boolean> {
  */
 export async function cardsOpenPacks(count: number, sfw: boolean, theme: string): Promise<HoloPack[]> {
   return invoke<HoloPack[]>("cards_open_packs", { count, sfw, theme });
+}
+
+/** Take the closed packs back from the phone, they're opened here then. */
+export async function cardsPhoneBack(): Promise<void> {
+  await invoke("cards_phone_back");
 }
 
 /** Take a picture of a part of the window (CSS pixels) onto the clipboard. */
@@ -1749,6 +1756,18 @@ export async function cardsSetUpright(on: boolean): Promise<void> {
 /** All pulled cards, the newest first. */
 export async function cardsMine(sfw: boolean): Promise<HoloCard[]> {
   return invoke<HoloCard[]>("cards_mine", { sfw });
+}
+
+/** A card as it came out of a pack, with the foil it came in. `pull` names the pull (a card can come again). */
+export interface HoloPull extends HoloCard {
+  pull: string;
+  /** unix seconds */
+  at: number;
+}
+
+/** The last cards that were pulled, the newest first. */
+export async function cardsRecent(sfw: boolean, most: number): Promise<HoloPull[]> {
+  return invoke<HoloPull[]>("cards_recent", { sfw, most });
 }
 
 /** Use a polish on a card, returns the foil it got (it shows it from now on). */

@@ -28,7 +28,8 @@ export function setCoinSoundOn(on: boolean): void {
   queuePrefsSync();
 }
 
-function audio(): AudioContext | null {
+/** The app's one audio output, null when there is none. */
+export function audio(): AudioContext | null {
   try {
     ctx ??= new AudioContext();
     if (ctx.state === "suspended") void ctx.resume();

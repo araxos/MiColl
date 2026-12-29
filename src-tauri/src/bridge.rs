@@ -32,6 +32,10 @@
 //! A download can have its corner watermark taken off here (/api/wm/..., wm_phone.rs):
 //! always from the original, in memory, nothing of it is saved.
 //!
+//! Holo cards (cards.rs) go to the phone too, under /api/cards/...: everything is drawn
+//! and stored here, the phone takes up to 3 closed packs along and says later which ones it
+//! opened.
+//!
 //! What came from the phone goes into the history (action "phone"), one row for the
 //! files and one for the versions of each batch, and can be undone from there.
 //!
@@ -951,6 +955,24 @@ trait Source: Send + Sync {
     fn expand_missing(&self, _mode: &str) -> Option<String> {
         Some("not here".into())
     }
+    /// nsfw creators are hidden here right now (SFW mode).
+    fn sfw(&self) -> bool {
+        false
+    }
+    /// The folder with the cropped covers.
+    fn covers_dir(&self) -> Result<PathBuf, String> {
+        Err("not here".into())
+    }
+    /// The phone changed something about the holo cards: tell the window.
+    fn cards_changed(&self) {}
+    /// The models for the holos: (subject, depth).
+    fn mask_models(&self) -> (bool, bool) {
+        (false, false)
+    }
+    /// A mask of a picture for its holo, as a PNG.
+    fn mask(&self, _kind: crate::thumbs::MaskKind, _path: &str, _key: Option<[u8; 32]>) -> Result<Vec<u8>, String> {
+        Err("not here".into())
+    }
     /// The picture on its canvas with the border filled (crate::expand_picture).
     fn expand(&self, _img: &image::RgbaImage, _ask: &expand_phone::Ask, _report: &dyn Fn(&str, u32, u32)) -> Result<image::RgbaImage, String> {
         Err("not here".into())
@@ -1215,6 +1237,21 @@ impl Source for AppSource {
     fn notes(&self) -> Result<crate::notes::PhoneNotes, String> {
         let state = self.0.state::<crate::notes::NotesState>();
         crate::notes::phone_notes(self.db(), &state, self.data_key(), &crate::notes::WINDOWS)
+    }
+    fn sfw(&self) -> bool {
+        crate::cards_sfw(false)
+    }
+    fn covers_dir(&self) -> Result<PathBuf, String> {
+        crate::covers_dir(&self.0)
+    }
+    fn cards_changed(&self) {
+        crate::cards_changed(&self.0);
+    }
+    fn mask_models(&self) -> (bool, bool) {
+        crate::app_data(&self.0).map_or((false, false), |d| (ai::model_ready(&d, ai::Model::Isnet), ai::model_ready(&d, ai::Model::Depth)))
+    }
+    fn mask(&self, kind: crate::thumbs::MaskKind, path: &str, key: Option<[u8; 32]>) -> Result<Vec<u8>, String> {
+        crate::phone_mask(&crate::app_data(&self.0)?, &self.cache()?, kind, path, key)
     }
     fn expand_models(&self) -> (bool, bool) {
         crate::app_data(&self.0).map_or((false, false), |d| (ai::model_ready(&d, ai::Model::Lama), ai::model_ready(&d, ai::Model::Sd15)))
@@ -1516,8 +1553,9 @@ fn handle(req: tiny_http::Request, sh: &Arc<Shared>) {
     let moved = LazySd::new(|| load_moved(sh, &root));
 
     match route.as_str() {
-        // expand: the phone may have pictures expanded here (/api/expand)
-        "/api/ping" => json(req, 200, &serde_json::json!({ "app": "micoll-bridge", "ok": true, "host": "micoll", "expand": 1 })),
+        // expand: the phone may have pictures expanded here (/api/expand), cards: holo cards
+        // are there (/api/cards)
+        "/api/ping" => json(req, 200, &serde_json::json!({ "app": "micoll-bridge", "ok": true, "host": "micoll", "expand": 1, "cards": 1 })),
         // scanned fresh each time, so moves and renames in MiColl show up right away
         "/api/gallery" => {
             let view = moved.get();
@@ -1788,6 +1826,7 @@ fn handle(req: tiny_http::Request, sh: &Arc<Shared>) {
             }
             json(req, 200, &serde_json::json!({ "ok": true }))
         }
+        r if r == "/api/cards" || r.starts_with("/api/cards/") => cards_route(req, sh, &root, &moved, r, &url),
         "/api/expand" => {
             let (ai, hq) = sh.src.expand_models();
             json(req, 200, &serde_json::json!({ "ai": ai, "hq": ai && hq }))
@@ -1809,6 +1848,331 @@ fn handle(req: tiny_http::Request, sh: &Arc<Shared>) {
         }
         _ => fail(req, 404, "not found"),
     }
+}
+
+/* ---- holo cards for the phone ------------------------------------------- */
+
+/// What the phone sends about its cards.
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct CardsAsk {
+    /// the phone's own name, it keeps it
+    phone: String,
+    /// so many closed packs it wants to have
+    want: usize,
+    /// its theme, that one's foil comes a bit more often
+    theme: String,
+    sfw: bool,
+    /// the closed packs it opened (their codes)
+    opened: Vec<String>,
+    /// cards that show another of their foils now
+    foils: HashMap<String, String>,
+    card: String,
+    foil: String,
+    /// a picture as the gallery names it
+    path: String,
+    slot: Option<i64>,
+    /// the press: "start" or "collect"
+    #[serde(rename = "do")]
+    what: String,
+}
+
+/// A name the phone made up: letters, digits, "-" and "_".
+fn phone_name(s: &str) -> bool {
+    (8..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Everything under /api/cards. Pictures are named like in the gallery (null when the phone
+/// doesn't get them there), a card's picture comes by the card's id.
+fn cards_route(mut req: tiny_http::Request, sh: &Arc<Shared>, root: &Path, moved: &LazySd, route: &str, url: &str) {
+    use crate::cards;
+    let posts = matches!(route, "/api/cards/sync" | "/api/cards/polish" | "/api/cards/foil" | "/api/cards/wish" | "/api/cards/unwish" | "/api/cards/press");
+    if posts != (*req.method() == tiny_http::Method::Post) {
+        return fail(req, 405, if posts { "use POST" } else { "use GET" });
+    }
+    let mut ask = CardsAsk { sfw: query_param(url, "sfw").as_deref() == Some("1"), ..Default::default() };
+    if posts {
+        let mut body = Vec::new();
+        if req.as_reader().take(1024 * 1024 + 1).read_to_end(&mut body).is_err() || body.len() > 1024 * 1024 {
+            return fail(req, 413, "too much at once");
+        }
+        ask = match serde_json::from_slice(&body) {
+            Ok(a) => a,
+            Err(e) => return fail(req, 400, &e.to_string()),
+        };
+    } else {
+        ask.phone = query_param(url, "phone").unwrap_or_default();
+    }
+    let key = sh.src.data_key();
+    let sfw = ask.sfw || sh.src.sfw();
+    let view = moved.get();
+    // a file as the gallery names it
+    let rel = |p: &str| rel_inside(root, view, &view.old_place(Path::new(p)));
+
+    match route {
+        "/api/cards/image" => {
+            let file = query_param(url, "id").and_then(|id| cards::picture_of(&sh.src.db().conn(), &id).ok().flatten());
+            let Some(file) = file.map(PathBuf::from).filter(|f| f.is_file()) else {
+                return fail(req, 404, "this picture isn't there");
+            };
+            if key.is_none() && crypto::file_is_encrypted(&file) {
+                return fail(req, 503, "MiColl is locked");
+            }
+            let Some(size) = query_param(url, "s").and_then(|s| s.parse::<u32>().ok()) else {
+                return serve_file(req, &file, key);
+            };
+            let size = [256, 512, 1024].into_iter().find(|s| *s >= size).unwrap_or(1024);
+            let made = sh.src.cache().and_then(|c| crate::thumbs::thumb_jpeg(&c, &file.to_string_lossy(), size, key));
+            return match made {
+                Ok(jpeg) => card_bytes(req, jpeg, "image/jpeg"),
+                Err(_) => fail(req, 500, "the picture can't be read"),
+            };
+        }
+        "/api/cards/mask" => {
+            use crate::thumbs::MaskKind;
+            let ready = sh.src.mask_models();
+            let (kind, ready) = match query_param(url, "kind").as_deref() {
+                Some("subject") => (MaskKind::Subject, ready.0),
+                Some("depth") => (MaskKind::Depth, ready.1),
+                _ => return fail(req, 400, "kind is subject or depth"),
+            };
+            let file = query_param(url, "id").and_then(|id| cards::picture_of(&sh.src.db().conn(), &id).ok().flatten());
+            let Some(file) = file.filter(|f| Path::new(f).is_file()) else {
+                return fail(req, 404, "this picture isn't there");
+            };
+            if key.is_none() && crypto::file_is_encrypted(Path::new(&file)) {
+                return fail(req, 503, "MiColl is locked");
+            }
+            if !ready {
+                return fail(req, 424, "the model isn't there");
+            }
+            // one at a time, the other server threads stay free
+            static ONE: Mutex<()> = Mutex::new(());
+            let one = match ONE.try_lock() {
+                Ok(g) => g,
+                Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => return fail(req, 429, "another mask is being made"),
+            };
+            let made = sh.src.mask(kind, &file, key);
+            drop(one);
+            return match made {
+                Ok(png) => card_bytes(req, png, "image/png"),
+                Err(_) => fail(req, 500, "the mask couldn't be made"),
+            };
+        }
+        _ => {}
+    }
+
+    // the rest is all in the database
+    let out: Result<serde_json::Value, (u16, String)> = (|| {
+        let db = |e: rusqlite::Error| (500, e.to_string());
+        let no = |e: String| (409, e);
+        let conn = sh.src.db().conn();
+        let on = crate::luck::cards_on(&conn).map_err(db)?;
+        // (what it opened counts in any case)
+        if !on && route != "/api/cards/sync" {
+            return Ok(serde_json::json!({ "on": false }));
+        }
+        let card = |c: &cards::Card| {
+            let mut v = serde_json::to_value(c).unwrap_or_default();
+            v["path"] = serde_json::json!(rel(&c.path));
+            v
+        };
+        let state = |conn: &rusqlite::Connection| -> Result<serde_json::Value, (u16, String)> {
+            let covers = sh.src.covers_dir().unwrap_or_default();
+            let s = cards::status(conn, cards::today(conn).map_err(db)?, sfw, &covers).map_err(db)?;
+            let (subject, depth) = sh.src.mask_models();
+            let mut v = serde_json::to_value(&s).unwrap_or_default();
+            // the packs that lie open on the PC are the PC's
+            v["pending"] = serde_json::json!(s.pending.len());
+            for (i, w) in s.wishes.iter().enumerate() {
+                v["wishes"][i]["path"] = serde_json::json!(rel(&w.path));
+                if let Some(o) = v["wishes"][i].as_object_mut() {
+                    o.remove("also");
+                }
+            }
+            v["on"] = true.into();
+            v["masks"] = serde_json::json!({ "subject": subject, "depth": depth });
+            Ok(v)
+        };
+        match route {
+            "/api/cards" => state(&conn),
+            "/api/cards/sync" => {
+                if !phone_name(&ask.phone) {
+                    return Err((400, "phone is missing".into()));
+                }
+                let mut opened = 0;
+                for code in &ask.opened {
+                    opened += cards::opened_on_phone(&conn, &ask.phone, code).map_err(db)? as usize;
+                }
+                if opened > 0 {
+                    crate::achievements::check_cards(&conn);
+                }
+                for (id, foil) in &ask.foils {
+                    // (a card that's gone, or the foil never was there: nothing to do)
+                    let _ = cards::show_foil(&conn, id, foil);
+                }
+                if !on {
+                    return Ok(serde_json::json!({ "on": false, "opened": opened, "packs": [] }));
+                }
+                crate::achievements::pay_packs(&conn).map_err(db)?;
+                let at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs() as i64);
+                let today = cards::today(&conn).map_err(db)?;
+                let theme = cards::theme_foil(&ask.theme);
+                cards::give_phone(&conn, key, today, at, sfw, theme, &ask.phone, ask.want, &mut rand::thread_rng()).map_err(db)?;
+                let packs: Vec<serde_json::Value> = cards::on_phone(&conn, sfw, &ask.phone)
+                    .map_err(db)?
+                    .iter()
+                    .map(|(code, p)| serde_json::json!({ "code": code, "polish": p.polish, "cards": p.cards.iter().map(card).collect::<Vec<_>>() }))
+                    .collect();
+                Ok(serde_json::json!({ "on": true, "opened": opened, "packs": packs, "status": state(&conn)? }))
+            }
+            "/api/cards/mine" => {
+                let mine = cards::mine(&conn, sfw).map_err(db)?;
+                Ok(serde_json::json!({ "on": true, "cards": mine.iter().map(card).collect::<Vec<_>>() }))
+            }
+            "/api/cards/shining" => {
+                let covers = sh.src.covers_dir().unwrap_or_default();
+                let shine = cards::shining(&conn, &covers).map_err(db)?;
+                let own = own_covers(&conn, root, view).map_err(db)?;
+                let mut list = Vec::new();
+                for s in &shine {
+                    let more = serde_json::json!({ "card": s.card, "foil": s.foil, "foils": s.foils });
+                    let mut add = |name: &str, value: String| {
+                        let mut v = more.clone();
+                        v[name] = value.into();
+                        list.push(v);
+                    };
+                    if let Some(p) = rel(&s.path) {
+                        add("path", p);
+                    } else {
+                        for (name, value) in own.get(&path_key(Path::new(&s.path))).into_iter().flatten() {
+                            add(name, value.clone());
+                        }
+                    }
+                }
+                Ok(serde_json::json!({ "on": true, "files": list }))
+            }
+            "/api/cards/album" => match query_param(url, "c") {
+                None => {
+                    let names: HashMap<i64, String> = conn
+                        .prepare("SELECT id, name FROM artists")
+                        .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+                        .map_err(db)?;
+                    let pages: Vec<serde_json::Value> = cards::album(&conn, sfw)
+                        .map_err(db)?
+                        .iter()
+                        .map(|p| {
+                            let mut v = serde_json::to_value(p).unwrap_or_default();
+                            v["name"] = serde_json::json!(names.get(&p.creator));
+                            v
+                        })
+                        .collect();
+                    Ok(serde_json::json!({ "on": true, "pages": pages }))
+                }
+                Some(c) => {
+                    let places = cards::album_page(&conn, c.parse().unwrap_or(-1), sfw).map_err(db)?;
+                    let places: Vec<serde_json::Value> = places
+                        .iter()
+                        .map(|p| {
+                            let mut v = serde_json::to_value(p).unwrap_or_default();
+                            let path = rel(&p.path);
+                            v["path"] = serde_json::json!(path);
+                            if p.card.is_some() {
+                                v["card"]["path"] = serde_json::json!(path);
+                            }
+                            v
+                        })
+                        .collect();
+                    Ok(serde_json::json!({ "on": true, "places": places }))
+                }
+            },
+            "/api/cards/polish" => {
+                let foil = cards::polish(&conn, &ask.card, &mut rand::thread_rng()).map_err(no)?;
+                crate::achievements::check_cards(&conn);
+                Ok(serde_json::json!({ "foil": foil, "status": state(&conn)? }))
+            }
+            "/api/cards/foil" => {
+                cards::show_foil(&conn, &ask.card, &ask.foil).map_err(no)?;
+                Ok(serde_json::json!({ "ok": true }))
+            }
+            "/api/cards/wish" => {
+                let Some(full) = readable_path(root, &ask.path, moved) else { return Err((400, "bad path".into())) };
+                // (as the library writes it)
+                let listed: Option<String> = conn
+                    .query_row("SELECT file_path FROM images WHERE lower(file_path) = lower(?1) LIMIT 1", [full.to_string_lossy()], |r| r.get(0))
+                    .ok();
+                let path = listed.unwrap_or_else(|| full.to_string_lossy().into_owned());
+                let slot = cards::wish(&conn, key, &path, ask.slot, sfw).map_err(no)?;
+                Ok(serde_json::json!({ "slot": slot, "status": state(&conn)? }))
+            }
+            "/api/cards/unwish" => {
+                cards::unwish(&conn, ask.slot.unwrap_or(-1)).map_err(db)?;
+                Ok(serde_json::json!({ "status": state(&conn)? }))
+            }
+            "/api/cards/press" => {
+                let got = match ask.what.as_str() {
+                    "start" => crate::press::start(&conn).map(|_| false),
+                    "collect" => crate::press::collect(&conn),
+                    _ => return Err((400, "do is start or collect".into())),
+                }
+                .map_err(db)?;
+                Ok(serde_json::json!({ "collected": got, "status": state(&conn)? }))
+            }
+            _ => Err((404, "not found".into())),
+        }
+    })();
+    match out {
+        Ok(v) => {
+            if posts {
+                sh.src.cards_changed();
+            }
+            json(req, 200, &v)
+        }
+        // (the phone never sees where files are on the PC)
+        Err((_, e)) if e.contains(['\\', '/']) => fail(req, 500, "that didn't work"),
+        Err((code, e)) => fail(req, code, &e),
+    }
+}
+
+/// The covers outside the collection (crops), by path_key: whose they are, a creator's by
+/// name, a month's or reward's by its folder as the gallery names it.
+fn own_covers(conn: &rusqlite::Connection, root: &Path, moved: &SdView) -> rusqlite::Result<HashMap<String, Vec<(&'static str, String)>>> {
+    let mut out: HashMap<String, Vec<(&'static str, String)>> = HashMap::new();
+    for (name, sql) in [
+        ("creator", "SELECT preview_image, name FROM artists WHERE preview_image <> ''"),
+        ("folder", "SELECT preview_image, folder_path FROM periods WHERE preview_image <> ''"),
+        ("folder", "SELECT cover_image, folder_path FROM rewards WHERE cover_custom = 1 AND cover_image <> ''"),
+    ] {
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))?;
+        for row in rows {
+            let (file, Some(whose)) = row? else { continue };
+            let whose = if name == "creator" {
+                whose
+            } else {
+                match below(&moved.old_place(Path::new(&whose)), root) {
+                    Some(p) => p.to_string_lossy().replace('\\', "/"),
+                    None => continue,
+                }
+            };
+            out.entry(path_key(Path::new(&file))).or_default().push((name, whose));
+        }
+    }
+    Ok(out)
+}
+
+fn card_bytes(req: tiny_http::Request, bytes: Vec<u8>, kind: &str) {
+    let _ = req.respond(
+        tiny_http::Response::from_data(bytes)
+            // a Content-Length, not chunks
+            .with_chunked_threshold(usize::MAX)
+            .with_header(header("Content-Type", kind))
+            .with_header(header("Cache-Control", "no-store"))
+            .with_header(cors()),
+    );
 }
 
 /* ---- expand a picture for the phone ------------------------------------- */
@@ -3151,6 +3515,8 @@ pub fn phone_bridge_new_key(db: State<Db>, state: State<BridgeState>) -> Result<
         let conn = db.conn();
         let key = new_key();
         db::set_setting(&conn, KEY_SETTING, &key).map_err(map_err)?;
+        // the phones can't get in any more: their closed holo packs are opened here
+        crate::cards::take_back(&conn).map_err(map_err)?;
         (key, served_root(&conn)?, trusted_networks(&conn))
     };
     let inner = state.lock().map_err(map_err)?;
@@ -4240,6 +4606,184 @@ mod tests {
             Err(ureq::Error::Status(code, resp)) => (code, serde_json::json!(resp.into_string().unwrap_or_default())),
             Err(e) => panic!("{e}"),
         }
+    }
+
+    /// A real library for the cards: MiColl's own tables, pictures in the served folder.
+    struct CardsTest {
+        base: TestSource,
+        changed: Arc<std::sync::atomic::AtomicUsize>,
+        covers: PathBuf,
+    }
+    impl Source for CardsTest {
+        fn db(&self) -> &Db {
+            &self.base.db
+        }
+        fn data_key(&self) -> Option<[u8; 32]> {
+            None
+        }
+        fn cache(&self) -> Result<PathBuf, String> {
+            self.base.cache()
+        }
+        fn versions_dir(&self) -> Result<PathBuf, String> {
+            self.base.versions_dir()
+        }
+        fn arrived(&self, _: &[String], _: &[FileArrival], _: &[VersionArrival]) {}
+        fn covers_dir(&self) -> Result<PathBuf, String> {
+            Ok(self.covers.clone())
+        }
+        fn cards_changed(&self) {
+            self.changed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        fn mask_models(&self) -> (bool, bool) {
+            (true, false)
+        }
+        fn mask(&self, _: crate::thumbs::MaskKind, _: &str, _: Option<[u8; 32]>) -> Result<Vec<u8>, String> {
+            Ok(b"a mask".to_vec())
+        }
+    }
+
+    /// Holo cards over real http: closed packs go along, come back opened, and the album,
+    /// the wishes, the pictures and the press are there for the phone.
+    #[test]
+    fn the_phone_opens_holo_packs() {
+        let base = std::env::temp_dir().join(format!("micoll_bridge_cards_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("MiColl");
+        let set = root.join("Nora").join("Patreon").join("2026").join("03").join("Set");
+        let covers = base.join("covers");
+        std::fs::create_dir_all(&set).unwrap();
+        std::fs::create_dir_all(&covers).unwrap();
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::migrate(&conn).unwrap();
+        db::set_setting(&conn, "collection_root", &base.to_string_lossy()).unwrap();
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        conn.execute("INSERT INTO artists(id, name) VALUES(1, 'Nora')", []).unwrap();
+        conn.execute(
+            "INSERT INTO periods(id, artist_id, label, folder_path) VALUES(1, 1, '03', ?1)",
+            [s(set.parent().unwrap())],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO rewards(id, period_id, title, folder_path) VALUES(1, 1, 'Set', ?1)", [s(&set)]).unwrap();
+        for i in 0..40u8 {
+            let f = set.join(format!("{i:02}.png"));
+            image::RgbImage::from_pixel(8, 12, image::Rgb([i * 6, 20, 90])).save(&f).unwrap();
+            let size = std::fs::metadata(&f).unwrap().len() as i64;
+            conn.execute("INSERT INTO images(reward_id, file_path, size) VALUES(1, ?1, ?2)", rusqlite::params![s(&f), size]).unwrap();
+        }
+        let changed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let src = CardsTest {
+            base: TestSource {
+                db: Mutex::new(conn),
+                cache: base.join("cache"),
+                versions: base.join("versions"),
+                key: None,
+                arrivals: Arc::default(),
+            },
+            changed: changed.clone(),
+            covers: covers.clone(),
+        };
+        let sh = Arc::new(Shared::new(Box::new(src), "k".repeat(32), HashSet::new()));
+        let server = serve(0, sh.clone()).unwrap();
+        let url = format!("http://127.0.0.1:{}/k/{}", server.server_addr().to_ip().unwrap().port(), "k".repeat(32));
+        let read = |p: &str| -> (u16, serde_json::Value) {
+            let (code, b) = get(&format!("{url}{p}"), None);
+            (code, serde_json::from_slice(&b).unwrap_or(serde_json::json!(String::from_utf8_lossy(&b))))
+        };
+        let sync = |more: serde_json::Value| {
+            let mut ask = serde_json::json!({ "phone": "test-phone", "want": 3, "theme": "sakura" });
+            ask.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            post(&format!("{url}/api/cards/sync"), &ask)
+        };
+
+        assert_eq!(read("/api/ping").1["cards"], 1);
+        // the start packs: 2 and the day's one
+        assert_eq!(read("/api/cards").1["packs"], 3);
+        assert_eq!(get(&format!("{url}/api/cards/sync"), None).0, 405);
+        assert_eq!(sync(serde_json::json!({ "phone": "" })).0, 400);
+        let (code, first) = sync(serde_json::json!({}));
+        assert_eq!((code, first["packs"].as_array().unwrap().len()), (200, 3));
+        assert_eq!((&first["status"]["packs"], &first["status"]["onPhone"]), (&serde_json::json!(0), &serde_json::json!(3)));
+        assert!(changed.load(std::sync::atomic::Ordering::SeqCst) > 0);
+        // an answer that got lost: the same packs again
+        assert_eq!(sync(serde_json::json!({})).1["packs"], first["packs"]);
+        let card = first["packs"][0]["cards"][0].clone();
+        let path = card["path"].as_str().unwrap();
+        assert!(path.starts_with("Nora/Patreon/2026/03/Set/"), "{path}");
+        assert_eq!((&card["creator"], &card["title"]), (&serde_json::json!("Nora"), &serde_json::json!("Set")));
+
+        // its picture and mask by the id, the depth model isn't there
+        let id = card["id"].as_str().unwrap();
+        let (code, bytes) = get(&format!("{url}/api/cards/image?id={id}"), None);
+        assert_eq!((code, bytes), (200, std::fs::read(root.join(path)).unwrap()));
+        let (code, bytes) = get(&format!("{url}/api/cards/image?id={id}&s=512"), None);
+        assert_eq!((code, bytes.starts_with(&[0xff, 0xd8])), (200, true));
+        assert_eq!(get(&format!("{url}/api/cards/mask?id={id}&kind=subject"), None), (200, b"a mask".to_vec()));
+        assert_eq!(get(&format!("{url}/api/cards/mask?id={id}&kind=depth"), None).0, 424);
+        assert_eq!(get(&format!("{url}/api/cards/image?id=nothing"), None).0, 404);
+
+        // nothing shines before it's opened there
+        assert_eq!(read("/api/cards/shining").1["files"], serde_json::json!([]));
+        assert_eq!(read("/api/cards/mine").1["cards"], serde_json::json!([]));
+        let code_1 = first["packs"][0]["code"].clone();
+        let (_, second) = sync(serde_json::json!({ "opened": [code_1, "made-up"], "want": 0 }));
+        assert_eq!((&second["opened"], second["packs"].as_array().unwrap().len()), (&serde_json::json!(1), 2));
+        assert_eq!(second["status"]["pulled"], 5);
+        assert_eq!(read("/api/cards/mine").1["cards"].as_array().unwrap().len(), 5);
+        let shine = read("/api/cards/shining").1["files"].clone();
+        assert_eq!(shine.as_array().unwrap().len(), 5);
+        assert!(shine.as_array().unwrap().iter().any(|f| f["path"] == card["path"] && f["card"] == card["id"]));
+
+        // the picture is the creator's and the month's cover too, cropped
+        {
+            let c = sh.src.db().conn();
+            let crop = covers.join("crop.jpg");
+            std::fs::write(&crop, b"crop").unwrap();
+            c.execute("INSERT INTO cover_crops(name, orig_path) VALUES('crop.jpg', (SELECT file_path FROM holo_cards WHERE id = ?1))", [id]).unwrap();
+            c.execute("UPDATE artists SET preview_image = ?1", [s(&crop)]).unwrap();
+            c.execute("UPDATE periods SET preview_image = ?1", [s(&crop)]).unwrap();
+        }
+        let shine = read("/api/cards/shining").1["files"].clone();
+        let has = |k: &str, v: &str| shine.as_array().unwrap().iter().any(|f| f[k] == v && f["card"] == card["id"]);
+        assert!(has("creator", "Nora") && has("folder", "Nora/Patreon/2026/03"), "{shine}");
+
+        // the album
+        let pages = read("/api/cards/album").1["pages"].clone();
+        assert_eq!((&pages[0]["name"], &pages[0]["total"], &pages[0]["pulled"]), (&serde_json::json!("Nora"), &serde_json::json!(40), &serde_json::json!(5)));
+        let places = read("/api/cards/album?c=1").1["places"].clone();
+        let places = places.as_array().unwrap();
+        assert_eq!((places.len(), places.iter().filter(|p| p["card"].is_object()).count()), (40, 5));
+        assert!(places.iter().all(|p| p["path"].as_str().is_some_and(|p| p.starts_with("Nora/"))));
+
+        // wishes: by the path as the gallery names it
+        let free = places.iter().find(|p| p["card"].is_null()).unwrap()["path"].clone();
+        let (code, w) = post(&format!("{url}/api/cards/wish"), &serde_json::json!({ "path": free }));
+        assert_eq!((code, &w["slot"], &w["status"]["wishes"][0]["path"]), (200, &serde_json::json!(0), &free));
+        assert_eq!(post(&format!("{url}/api/cards/wish"), &serde_json::json!({ "path": "../secret.png" })).0, 400);
+        let (_, w) = post(&format!("{url}/api/cards/unwish"), &serde_json::json!({ "slot": 0 }));
+        assert_eq!(w["status"]["wishes"], serde_json::json!([]));
+
+        // polish: the start one, then there's none left
+        let (code, p) = post(&format!("{url}/api/cards/polish"), &serde_json::json!({ "card": id }));
+        assert_eq!((code, &p["status"]["polish"]), (200, &serde_json::json!(0)), "{p}");
+        assert_eq!(post(&format!("{url}/api/cards/polish"), &serde_json::json!({ "card": id })).0, 409);
+        // back to the old foil, together with a sync (picked while the PC was off)
+        let (code, _) = sync(serde_json::json!({ "want": 0, "foils": { id: card["foil"], "gone": "gold" } }));
+        assert_eq!(code, 200);
+        let mine = read("/api/cards/mine").1["cards"].clone();
+        assert!(mine.as_array().unwrap().iter().any(|c| c["id"] == card["id"] && c["foil"] == card["foil"]));
+
+        // the press
+        let (code, p) = post(&format!("{url}/api/cards/press"), &serde_json::json!({ "do": "start" }));
+        assert_eq!((code, &p["status"]["press"]["active"]), (200, &serde_json::json!(true)));
+        assert_eq!(post(&format!("{url}/api/cards/press"), &serde_json::json!({ "do": "collect" })).1["collected"], false);
+
+        // switched off: nothing is drawn or shown, but what was opened counts
+        db::set_setting(&sh.src.db().conn(), "ui_prefs", r#"{"micoll.holoCards":"false"}"#).unwrap();
+        assert_eq!(read("/api/cards").1, serde_json::json!({ "on": false }));
+        let (_, off) = sync(serde_json::json!({ "opened": [first["packs"][1]["code"]] }));
+        assert_eq!(off, serde_json::json!({ "on": false, "opened": 1, "packs": [] }));
+        drop(server);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// A library with a cleaner that needs no model: it works until `slow` is over (asking
