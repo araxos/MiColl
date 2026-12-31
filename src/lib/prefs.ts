@@ -29,6 +29,7 @@ const SYNCED = [
   "micoll.rewardSize",
   "micoll.monthSize",
   "micoll.favoriteSize",
+  "micoll.favCardSize",
   "micoll.wishSize",
   "micoll.sortField",
   "micoll.sortDir",

@@ -21,6 +21,7 @@ import { isPremium, useAccent } from "@/lib/theme";
 import { useHoloModels } from "@/lib/useHoloModels";
 import { useData } from "@/store";
 import { cn } from "@/lib/utils";
+import { openWishPick } from "@/lib/wishes";
 
 /** Holo cards: the packs to open, the wishes and the album. */
 export function CardsPage({ onLock, locked }: { onLock?: () => void; locked: boolean }) {
@@ -51,7 +52,6 @@ export function CardsPage({ onLock, locked }: { onLock?: () => void; locked: boo
     was.current = { sfw, locked };
     setOpening(null);
   }, [sfw, locked]);
-  const albumRef = useRef<HTMLDivElement>(null);
 
   // nothing left to pull: known before a pack is cut open
   const dry = !!status && status.wishesNeeded === 0 && !status.pending.length;
@@ -185,9 +185,7 @@ export function CardsPage({ onLock, locked }: { onLock?: () => void; locked: boo
 
         <RecentCards className={cn("px-8 py-6 max-[1010px]:px-6", plate)} />
 
-        <div ref={albumRef} className="scroll-mt-4">
-          <AlbumShelf status={status} />
-        </div>
+        <AlbumShelf status={status} />
       </div>
 
       {models.dialog}
@@ -202,7 +200,7 @@ export function CardsPage({ onLock, locked }: { onLock?: () => void; locked: boo
             status={status}
             onWish={() => {
               setOpening(null);
-              albumRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+              openWishPick();
             }}
             onClose={() => setOpening(null)}
           />

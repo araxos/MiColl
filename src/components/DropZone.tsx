@@ -25,6 +25,8 @@ interface DropTarget {
   caption: string;
   /** True if the target is a reward folder (files get added into it). */
   reward: boolean;
+  /** A folder inside that reward (the viewer's tile view): the files go in there. */
+  folder?: string;
 }
 
 /**
@@ -60,6 +62,8 @@ function resolveDrop(pos: { x: number; y: number }, routeBlocked: boolean): Reso
   const ctx: DropContext = {};
   let highlight: HTMLElement | null = null;
   let folderLabel: string | undefined;
+  let folder: string | undefined;
+  let clip: HTMLElement | null = null;
   let found = false;
   let blocked = routeBlocked;
   let cover: { key: string; el: HTMLElement } | null = null;
@@ -84,6 +88,7 @@ function resolveDrop(pos: { x: number; y: number }, routeBlocked: boolean): Reso
       d.dropMonth ||
       d.dropNumber ||
       d.dropPlatform ||
+      d.dropFolder ||
       d.dropLabel;
     if (isDropEl && !highlight) highlight = el; // deepest = most specific
     if (!cover && d.dropCover) cover = { key: d.dropCover, el };
@@ -113,6 +118,12 @@ function resolveDrop(pos: { x: number; y: number }, routeBlocked: boolean): Reso
       const m = Number(d.dropMonth);
       if (Number.isFinite(m)) ctx.month = m;
     }
+    if (d.dropFolder && !folder && ctx.rewardId === undefined) {
+      folder = d.dropFolder;
+      folderLabel = d.dropFolderLabel;
+    }
+    // a scrolling list: the highlight stays inside it
+    if (!clip && d.dropClip !== undefined) clip = el;
     if (folderLabel === undefined && d.dropLabel) folderLabel = d.dropLabel;
     el = el.parentElement;
   }
@@ -129,13 +140,25 @@ function resolveDrop(pos: { x: number; y: number }, routeBlocked: boolean): Reso
   if (!found || !highlight) return { kind: "none" };
   const caption = [ctx.artist, ctx.platform, folderLabel].filter(Boolean).join(" › ");
   const r = highlight.getBoundingClientRect();
+  let rect: Rect = { left: r.left, top: r.top, width: r.width, height: r.height };
+  if (clip) {
+    // a little air around a folder's tiles, but never over the edge of the list
+    const c = clip.getBoundingClientRect();
+    const air = highlight === clip ? 0 : 8;
+    const left = Math.max(r.left - air, c.left + 4);
+    const top = Math.max(r.top - air, c.top + 4);
+    const right = Math.min(r.right + air, c.left + clip.clientWidth - 4);
+    const bottom = Math.min(r.bottom + air, c.bottom - 4);
+    rect = { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+  }
   return {
     kind: "target",
     target: {
       ctx,
-      rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+      rect,
       caption,
       reward: !!ctx.rewardId,
+      folder,
     },
   };
 }
@@ -209,8 +232,9 @@ export function DropZone() {
             return;
           }
           if (r.kind === "blocked") return;
-          const ctx = r.kind === "target" ? r.target.ctx : undefined;
-          if (ctx?.rewardId) void importIntoReward(ctx.rewardId, p.paths, r.kind === "target" ? r.target.caption : "");
+          const target = r.kind === "target" ? r.target : undefined;
+          const ctx = target?.ctx;
+          if (ctx?.rewardId) void importIntoReward(ctx.rewardId, p.paths, target?.caption, target?.folder);
           else void importDropped(p.paths, ctx);
         }
       })
@@ -274,7 +298,7 @@ export function DropZone() {
   // highlight the target with a breadcrumb (pointer-events-none so it doesn't block
   // elementFromPoint)
   if (target) {
-    const verb = target.reward ? "Add files to" : "Import into";
+    const verb = target.reward ? t("Add files to") : t("Import into");
     return (
       <div className="pointer-events-none fixed inset-0 z-[120]">
         {/* spotlight: the big box-shadow darkens everything except the target */}

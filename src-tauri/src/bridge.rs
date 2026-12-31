@@ -1867,6 +1867,9 @@ struct CardsAsk {
     opened: Vec<String>,
     /// cards that show another of their foils now
     foils: HashMap<String, String>,
+    /// cards that became a favourite card or aren't one anymore, in that order
+    favs: Vec<(String, bool)>,
+    on: bool,
     card: String,
     foil: String,
     /// a picture as the gallery names it
@@ -1886,7 +1889,7 @@ fn phone_name(s: &str) -> bool {
 /// doesn't get them there), a card's picture comes by the card's id.
 fn cards_route(mut req: tiny_http::Request, sh: &Arc<Shared>, root: &Path, moved: &LazySd, route: &str, url: &str) {
     use crate::cards;
-    let posts = matches!(route, "/api/cards/sync" | "/api/cards/polish" | "/api/cards/foil" | "/api/cards/wish" | "/api/cards/unwish" | "/api/cards/press");
+    let posts = matches!(route, "/api/cards/sync" | "/api/cards/polish" | "/api/cards/foil" | "/api/cards/fav" | "/api/cards/wish" | "/api/cards/unwish" | "/api/cards/press");
     if posts != (*req.method() == tiny_http::Method::Post) {
         return fail(req, 405, if posts { "use POST" } else { "use GET" });
     }
@@ -2012,6 +2015,9 @@ fn cards_route(mut req: tiny_http::Request, sh: &Arc<Shared>, root: &Path, moved
                     // (a card that's gone, or the foil never was there: nothing to do)
                     let _ = cards::show_foil(&conn, id, foil);
                 }
+                for (id, on) in &ask.favs {
+                    let _ = cards::set_fav(&conn, id, *on);
+                }
                 if !on {
                     return Ok(serde_json::json!({ "on": false, "opened": opened, "packs": [] }));
                 }
@@ -2031,7 +2037,8 @@ fn cards_route(mut req: tiny_http::Request, sh: &Arc<Shared>, root: &Path, moved
             }
             "/api/cards/mine" => {
                 let mine = cards::mine(&conn, sfw).map_err(db)?;
-                Ok(serde_json::json!({ "on": true, "cards": mine.iter().map(card).collect::<Vec<_>>() }))
+                let favs = cards::favs(&conn).map_err(db)?;
+                Ok(serde_json::json!({ "on": true, "cards": mine.iter().map(card).collect::<Vec<_>>(), "favs": favs }))
             }
             "/api/cards/shining" => {
                 let covers = sh.src.covers_dir().unwrap_or_default();
@@ -2097,6 +2104,10 @@ fn cards_route(mut req: tiny_http::Request, sh: &Arc<Shared>, root: &Path, moved
             "/api/cards/foil" => {
                 cards::show_foil(&conn, &ask.card, &ask.foil).map_err(no)?;
                 Ok(serde_json::json!({ "ok": true }))
+            }
+            "/api/cards/fav" => {
+                cards::set_fav(&conn, &ask.card, ask.on).map_err(no)?;
+                Ok(serde_json::json!({ "favs": cards::favs(&conn).map_err(db)? }))
             }
             "/api/cards/wish" => {
                 let Some(full) = readable_path(root, &ask.path, moved) else { return Err((400, "bad path".into())) };
@@ -4771,6 +4782,15 @@ mod tests {
         assert_eq!(code, 200);
         let mine = read("/api/cards/mine").1["cards"].clone();
         assert!(mine.as_array().unwrap().iter().any(|c| c["id"] == card["id"] && c["foil"] == card["foil"]));
+
+        // favourite cards: right away, or later with a sync
+        let other = mine.as_array().unwrap().iter().find(|c| c["id"] != card["id"]).unwrap()["id"].clone();
+        let (code, f) = post(&format!("{url}/api/cards/fav"), &serde_json::json!({ "card": id, "on": true }));
+        assert_eq!((code, &f["favs"]), (200, &serde_json::json!([id])));
+        assert_eq!(post(&format!("{url}/api/cards/fav"), &serde_json::json!({ "card": "gone", "on": true })).0, 409);
+        assert_eq!(get(&format!("{url}/api/cards/fav"), None).0, 405);
+        assert_eq!(sync(serde_json::json!({ "want": 0, "favs": [[id, false], [other, true], ["gone", true], [id, true]] })).0, 200);
+        assert_eq!(read("/api/cards/mine").1["favs"], serde_json::json!([id, other]));
 
         // the press
         let (code, p) = post(&format!("{url}/api/cards/press"), &serde_json::json!({ "do": "start" }));

@@ -8,7 +8,7 @@ import { wishesCount } from "@/lib/holoCards";
 import { HOLO_FOILS } from "@/lib/holoPicture";
 import { useT, useTf } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { useWishes } from "@/lib/wishes";
+import { openWishPick, useWishes } from "@/lib/wishes";
 import "./cards.css";
 
 export const WISH_PLACES = [0, 1, 2, 3, 4];
@@ -46,16 +46,21 @@ export function WishBar({ status, className }: { status: CardsStatus | null; cla
               data-full={wish ? "" : undefined}
               title={
                 wish
-                  ? name
+                  ? name || undefined
                   : resting
                     ? t("This wish rests: its picture is hidden, landscape, of a creator type that isn’t drawn or can’t be reached right now")
-                    : t("Free place: pick a picture in the album or right-click one anywhere")
+                    : t("Free place: click it for the creators’ covers. For any other picture: right-click it")
               }
-              className="album-slot group relative w-20"
+              className="album-slot album-slot--pick group relative w-20"
             >
-              <div className="album-slot-in">
+              <button
+                type="button"
+                aria-label={wish || resting ? t("Pick another wish card") : t("Pick a wish card")}
+                onClick={() => openWishPick(slot)}
+                className="album-slot-in outline-none"
+              >
                 <WishFace wish={wish} resting={resting} />
-              </div>
+              </button>
               {!!wish?.foils && (
                 <span className="pointer-events-none absolute inset-x-0 bottom-1.5 mx-auto w-fit rounded-full bg-black/75 px-1.5 text-[11px] font-medium leading-[18px] tabular-nums text-white">
                   {`${wish.foils} / ${HOLO_FOILS.length}`}

@@ -466,7 +466,7 @@ export function PackOpening({
                       onTurn={() => turn(c.id)}
                       onContextMenu={(e) =>
                         open.has(c.id)
-                          ? menu(e, c.path, { packs: opened, count: two ? 2 : 1, open: [...open] })
+                          ? menu(e, c, { packs: opened, count: two ? 2 : 1, open: [...open] })
                           : e.preventDefault()
                       }
                     />

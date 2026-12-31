@@ -299,6 +299,18 @@ export function TopBar({ onLock }: { onLock?: () => void }) {
               </defs>
             </svg>
           )}
+          {/* sakura: rose glass, the ink of its top bar icons (index.css) */}
+          {accent === "sakura" && (
+            <svg aria-hidden className="absolute h-0 w-0">
+              <defs>
+                <linearGradient id="sak-bar-ink" gradientUnits="userSpaceOnUse" x1="4" y1="2" x2="20" y2="22">
+                  <stop offset="0" stopColor="#ffd9e8" />
+                  <stop offset="0.5" stopColor="#ffb3d3" />
+                  <stop offset="1" stopColor="#f472b6" />
+                </linearGradient>
+              </defs>
+            </svg>
+          )}
           {accent === "corruptruby" && (
             <svg aria-hidden className="absolute h-0 w-0">
               <defs>

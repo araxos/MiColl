@@ -28,6 +28,7 @@ import { fmtBytes } from "@/components/RewardDetails";
 import { useLibraryActions } from "@/store";
 import { useT, useTf, useTp } from "@/lib/i18n";
 import * as api from "@/api/library";
+import { REWARD_FILLED_EVENT } from "@/lib/rewardItems";
 import { isVirtualMonthId, type ReleaseStyle } from "@/types";
 
 export interface DeleteRequest {
@@ -96,9 +97,9 @@ interface ActionsCtx {
   importDropped: (paths: string[], ctx?: DropContext) => Promise<void>;
   /**
    * Add dropped files straight into an existing reward (archives get extracted first).
-   * label is shown in the toast.
+   * label is shown in the toast. into = a folder of the reward (full path) they go into.
    */
-  importIntoReward: (rewardId: string, paths: string[], label?: string) => Promise<void>;
+  importIntoReward: (rewardId: string, paths: string[], label?: string, into?: string) => Promise<void>;
   /**
    * Copy files into a reward folder. Checks for name clashes first and asks
    * Replace / Rename / Skip per file. Returns the report or null if cancelled.
@@ -110,7 +111,7 @@ interface ActionsCtx {
      * label = the target's name for the progress toast. keepFolders = dropped folders that
      * land as a subfolder with their name (otherwise only their contents go in)
      */
-    opts?: { moveSources?: boolean; label?: string; keepFolders?: string[] },
+    opts?: { moveSources?: boolean; label?: string; keepFolders?: string[]; into?: string },
   ) => Promise<api.FillReport | null>;
   /**
    * Bring rewards back from the MiSD disk, with the same blocking overlay as a
@@ -259,7 +260,7 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
   const fillRewardInteractive = async (
     rewardId: string,
     paths: string[],
-    opts?: { moveSources?: boolean; label?: string; keepFolders?: string[] },
+    opts?: { moveSources?: boolean; label?: string; keepFolders?: string[]; into?: string },
   ): Promise<api.FillReport | null> => {
     if (filling.current.has(rewardId)) {
       showToast({
@@ -280,12 +281,12 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
   const fillRewardRun = async (
     rewardId: string,
     paths: string[],
-    opts?: { moveSources?: boolean; label?: string; keepFolders?: string[] },
+    opts?: { moveSources?: boolean; label?: string; keepFolders?: string[]; into?: string },
   ): Promise<api.FillReport | null> => {
     let resolutions: Record<string, api.ConflictChoice> | undefined;
     // check for name clashes first and ask per file
     try {
-      const plan = await api.fillRewardPlan(rewardId, paths, opts?.keepFolders);
+      const plan = await api.fillRewardPlan(rewardId, paths, opts?.keepFolders, opts?.into);
       if (plan.conflicts.length > 0) {
         const answer = await askConflicts(plan.conflicts);
         if (answer === null) return null; // cancelled the whole import
@@ -338,6 +339,7 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
         opts?.moveSources,
         job,
         opts?.keepFolders,
+        opts?.into,
       );
       if (report.cancelled) {
         showToast({ tone: "warn", title: t("Copy cancelled"), detail: t("Nothing was changed.") });
@@ -926,7 +928,7 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const importIntoReward = async (rewardId: string, paths: string[], label?: string) => {
+  const importIntoReward = async (rewardId: string, paths: string[], label?: string, into?: string) => {
     if (!backed || paths.length === 0) return;
     // like a normal import: in a managed collection the dropped files are moved (copy,
     // then the originals go to the Recycle Bin), with the same notice first
@@ -966,9 +968,12 @@ export function ActionsProvider({ children }: { children: React.ReactNode }) {
         label,
         moveSources: managed,
         keepFolders,
+        into,
       });
       if (report === null) return; // user cancelled the whole import
       await refresh();
+      // an open viewer shows the new files (ImageViewer)
+      window.dispatchEvent(new CustomEvent(REWARD_FILLED_EVENT, { detail: rewardId }));
       const problems: string[] = [];
       if (report.failed > 0) problems.push(tf("{n} couldn’t be imported", { n: report.failed }));
       if (report.skipped > 0) problems.push(tf("{n} skipped", { n: report.skipped }));

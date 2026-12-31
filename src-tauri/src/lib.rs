@@ -2718,6 +2718,20 @@ struct FillConflict {
     name: String,
 }
 
+/// Folders of other rewards inside this one's (the loose files of a month are a reward
+/// with the month folder, its neighbours are in there too).
+fn nested_rewards(conn: &rusqlite::Connection, reward_id: i64, dir: &std::path::Path) -> Result<Vec<String>, String> {
+    let mut q = conn.prepare("SELECT folder_path FROM rewards WHERE id <> ?1").map_err(map_err)?;
+    let rows = q.query_map([reward_id], |r| r.get::<_, String>(0)).map_err(map_err)?;
+    Ok(rows
+        .flatten()
+        .filter(|f| {
+            let p = std::path::Path::new(f);
+            p != dir && p.starts_with(dir)
+        })
+        .collect())
+}
+
 /// Dry run result: which files clash. Empty = no prompt needed.
 #[derive(serde::Serialize)]
 struct FillPlan {
@@ -2800,6 +2814,30 @@ fn fill_target(conn: &rusqlite::Connection, reward_id: i64) -> Result<std::path:
     Ok(month_dir.join(sanitize_name(&title)))
 }
 
+/// Where in the reward the files go: `into` is the full path of one of its folders (a drop
+/// on that folder in the viewer), None = the reward itself. Returns the path inside the
+/// reward; anything that isn't an existing folder in it is refused.
+fn fill_subfolder(target: &std::path::Path, into: Option<&str>) -> Result<std::path::PathBuf, String> {
+    let Some(into) = into else { return Ok(std::path::PathBuf::new()) };
+    let into = std::path::Path::new(into);
+    let gone = || format!("This folder isn't in the reward anymore: {}", into.display());
+    let mut rest = into.components();
+    for t in target.components() {
+        // Windows paths: upper and lower case are the same folder
+        let same = rest
+            .next()
+            .is_some_and(|c| c.as_os_str().to_string_lossy().to_lowercase() == t.as_os_str().to_string_lossy().to_lowercase());
+        if !same {
+            return Err(gone());
+        }
+    }
+    let sub = rest.as_path().to_path_buf();
+    if !sub.components().all(|c| matches!(c, std::path::Component::Normal(_))) || !target.join(&sub).is_dir() {
+        return Err(gone());
+    }
+    Ok(sub)
+}
+
 /// Dry run: which files would overwrite existing ones, so the UI can ask.
 #[tauri::command]
 fn fill_reward_plan(
@@ -2807,13 +2845,16 @@ fn fill_reward_plan(
     reward_id: i64,
     paths: Vec<String>,
     keep_folders: Option<Vec<String>>,
+    into: Option<String>,
 ) -> Result<FillPlan, String> {
     let target = {
         let conn = db.conn();
         fill_target(&conn, reward_id)?
     };
+    let sub = fill_subfolder(&target, into.as_deref())?;
     let mut conflicts = Vec::new();
     for (_src, rel) in collect_fill_items(&paths, &keep_folders.unwrap_or_default()).0 {
+        let rel = sub.join(rel);
         if target.join(&rel).exists() {
             conflicts.push(FillConflict {
                 rel: rel_key(&rel),
@@ -2885,6 +2926,8 @@ async fn fill_reward(
     job: Option<u64>,
     // dropped folders that land as a subfolder (with their name), see collect_fill_items
     keep_folders: Option<Vec<String>>,
+    // a folder of the reward the files go into (full path), None = the reward itself
+    into: Option<String>,
 ) -> Result<FillReport, String> {
     let _work = busy::hold("adding files");
     let key = session_key(&dek);
@@ -2893,6 +2936,7 @@ async fn fill_reward(
         let conn = db.conn();
         fill_target(&conn, reward_id)?
     };
+    let sub = fill_subfolder(&target, into.as_deref())?;
 
     // copy off the main thread, count ok/failed
     let target2 = target.clone();
@@ -2912,7 +2956,10 @@ async fn fill_reward(
     };
     let (added, skipped, failed, arrived, cancelled) = tauri::async_runtime::spawn_blocking(
         move || -> Result<(u32, u32, u32, transfer::Arrived, bool), String> {
-            let (items, unreadable) = collect_fill_items(&paths, &keep_folders.unwrap_or_default());
+            let (mut items, unreadable) = collect_fill_items(&paths, &keep_folders.unwrap_or_default());
+            for (_, rel) in &mut items {
+                *rel = sub.join(&*rel);
+            }
             // the drive has room for it (a replaced file is there twice until it's whole)
             let mut plan = space::Plan::default();
             plan.write(
@@ -3042,11 +3089,18 @@ async fn fill_reward(
     }
 
     // index the folder and attach it to the reward
-    let (images, cover) = indexer::collect_reward_images(&target);
+    let (mut images, mut cover) = indexer::collect_reward_images(&target);
     if images.is_empty() {
         return Err("No images or videos were found in the chosen files.".to_string());
     }
     let conn = db.conn();
+    // the loose files of a month: the rewards in that folder keep their own files
+    let nested = nested_rewards(&conn, reward_id, &target)?;
+    if !nested.is_empty() {
+        let own = |abs: &str| !nested.iter().any(|n| std::path::Path::new(abs).starts_with(n));
+        images.retain(|(abs, _)| own(abs));
+        cover = cover.filter(|c| own(c));
+    }
     db::set_reward_content(&conn, reward_id, &target.to_string_lossy(), cover.as_deref(), &images)
         .map_err(map_err)?;
     if let Ok(Some((_, _, period_id))) = db::reward_scope(&conn, reward_id) {
@@ -9100,6 +9154,20 @@ fn cards_show_foil(app: AppHandle, db: State<Db>, card: String, foil: String) ->
     Ok(())
 }
 
+/// The ids of the favourite cards, the last added one first.
+#[tauri::command]
+fn cards_favs(db: State<Db>) -> Result<Vec<String>, String> {
+    cards::favs(&db.conn()).map_err(map_err)
+}
+
+/// Add a pulled card to the favourite cards, or take it off.
+#[tauri::command]
+fn cards_set_fav(app: AppHandle, db: State<Db>, card: String, on: bool) -> Result<(), String> {
+    cards::set_fav(&db.conn(), &card, on)?;
+    cards_changed(&app);
+    Ok(())
+}
+
 /// Draw only portrait (and square) pictures. The shapes that aren't known yet are looked
 /// up right away in the background.
 #[tauri::command]
@@ -9129,6 +9197,16 @@ fn cards_wish(app: AppHandle, db: State<Db>, dek: State<DekState>, path: String,
     let slot = cards::wish(&db.conn(), session_key(&dek), &path, slot, cards_sfw(sfw))?;
     cards_changed(&app);
     Ok(slot)
+}
+
+/// Why each of these pictures can't be a wish card, None = it can.
+#[tauri::command]
+async fn cards_wish_check(app: AppHandle, paths: Vec<String>, sfw: bool) -> Result<Vec<Option<&'static str>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        cards::wish_check(&app.state::<Db>().conn(), &paths, cards_sfw(sfw)).map_err(map_err)
+    })
+    .await
+    .map_err(map_err)?
 }
 
 #[tauri::command]
@@ -15632,8 +15710,11 @@ pub fn run() {
             cards_phone_back,
             cards_polish,
             cards_show_foil,
+            cards_favs,
+            cards_set_fav,
             cards_wish,
             cards_unwish,
+            cards_wish_check,
             cards_mine,
             cards_recent,
             cards_shining,
@@ -16093,6 +16174,41 @@ mod tests {
         assert_eq!(rels(&[folder_s.clone()]), ["loose.png", "xyreward/a.png", "xyreward/sub/b.png"]);
         assert_eq!(rels(&[]), ["a.png", "loose.png", "sub/b.png"]);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// a drop on a folder of a reward goes into that folder, and never out of the reward
+    #[test]
+    fn a_fill_can_go_into_a_folder_of_the_reward() {
+        let base = std::env::temp_dir().join(format!("micoll_fillinto_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let reward = base.join("Reward");
+        std::fs::create_dir_all(reward.join("Set A").join("more")).unwrap();
+        std::fs::create_dir_all(base.join("Other")).unwrap();
+        let sub = |p: String| super::fill_subfolder(&reward, Some(&p));
+        let r = reward.to_string_lossy().to_string();
+        assert_eq!(super::fill_subfolder(&reward, None).unwrap(), std::path::PathBuf::new());
+        assert_eq!(sub(r.clone()).unwrap(), std::path::PathBuf::new());
+        assert_eq!(sub(format!("{r}/Set A")).unwrap(), std::path::PathBuf::from("Set A"));
+        // the viewer's paths have forward slashes
+        assert_eq!(sub(format!("{r}/Set A/more").replace('\\', "/")).unwrap(), std::path::Path::new("Set A").join("more"));
+        assert!(sub(format!("{r}/Set B")).is_err());
+        assert!(sub(format!("{r}/../Other")).is_err());
+        assert!(sub(base.join("Other").to_string_lossy().to_string()).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// the rewards inside a month folder are found, the month itself and others not
+    #[test]
+    fn rewards_in_a_months_folder_are_nested() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            r"CREATE TABLE rewards(id INTEGER PRIMARY KEY, folder_path TEXT);
+              INSERT INTO rewards VALUES (1, 'C:\c\03'), (2, 'C:\c\03\One'), (3, 'C:\c\033'), (4, 'C:\c\04\Two');",
+        )
+        .unwrap();
+        let dir = std::path::Path::new(r"C:\c\03");
+        assert_eq!(super::nested_rewards(&conn, 1, dir).unwrap(), [r"C:\c\03\One"]);
+        assert!(super::nested_rewards(&conn, 2, std::path::Path::new(r"C:\c\03\One")).unwrap().is_empty());
     }
 
     /// a folder only goes whole when no file is left anywhere inside

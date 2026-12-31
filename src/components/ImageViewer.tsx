@@ -140,6 +140,7 @@ import { DASHBOARD_SHAPE, useTileShapeFor, type TileScope } from "@/lib/tileShap
 import { useCardSize } from "@/lib/useCardSize";
 import { getViewerStartsInGrid } from "@/lib/viewerStart";
 import { eventToCombo, getModeHotkey } from "@/lib/contentMode";
+import { REWARD_FILLED_EVENT, rewardItems } from "@/lib/rewardItems";
 
 /** What the current image can be set as cover of. */
 export interface CoverTargets {
@@ -184,6 +185,8 @@ export interface ViewerItem {
    * Subfolder inside the reward folder ("" = the folder itself), for the filmstrip markers.
    */
   group?: string;
+  /** Full path of that subfolder: files dropped on its box in the tile view go in there. */
+  groupDir?: string;
 }
 
 /** The reward folder a file is in: its folder without the subfolder it's grouped under. */
@@ -348,18 +351,21 @@ export function ImageViewer({
   const [addedItems, setAddedItems] = useState<ViewerItem[]>([]);
   // ids deleted in the viewer this session, filtered out so we can stay open
   const [removedIds, setRemovedIds] = useState<Set<string>>(new Set());
+  // files were dropped into this reward: its list as it is now, instead of the one it opened with
+  const [filledItems, setFilledItems] = useState<ViewerItem[] | null>(null);
   const allRawItems = useMemo(() => {
+    const base = filledItems ?? rawItems;
     const merged =
       addedItems.length === 0
-        ? rawItems
+        ? base
         : [
-            ...rawItems,
+            ...base,
             ...addedItems.filter(
-              (it) => !new Set(rawItems.map((r) => r.path).filter(Boolean)).has(it.path),
+              (it) => !new Set(base.map((r) => r.path).filter(Boolean)).has(it.path),
             ),
           ];
     return removedIds.size ? merged.filter((it) => !removedIds.has(it.id)) : merged;
-  }, [rawItems, addedItems, removedIds]);
+  }, [rawItems, filledItems, addedItems, removedIds]);
 
   // the order of the subfolders, saved in MiColl (the folders stay as they are): this
   // reward's own, else its creator's rule
@@ -637,7 +643,36 @@ export function ImageViewer({
   const { openMenu, reveal, openExternally, requestDelete, showToast } = useActions();
   const slideshowMenu = useSlideshowMenu();
   const wishItem = useWishItem();
-  const { refresh, findArtist } = useData();
+  const { refresh, findArtist, imagesLoaded } = useData();
+
+  // the reward this viewer shows (not for collections and collabs): files can be dropped on
+  // its tiles, on a folder's box they go into that folder
+  const shownArtist = coverTargets?.artistId ? findArtist(coverTargets.artistId) : undefined;
+  const shownReward = useMemo(() => {
+    if (!rewardKey) return undefined;
+    for (const p of shownArtist?.platforms ?? [])
+      for (const m of p.months) for (const r of m.rewards) if (r.id === rewardKey) return r;
+    return undefined;
+  }, [shownArtist, rewardKey]);
+  // after a drop the library reloads and the files come a moment later: then they're shown here
+  const awaitFilled = useRef(false);
+  const takeFilled = () => {
+    if (!awaitFilled.current || !shownArtist || !shownReward || !imagesLoaded(shownArtist.id)) return;
+    awaitFilled.current = false;
+    setFilledItems(rewardItems(shownReward));
+  };
+  const takeFilledRef = useRef(takeFilled);
+  takeFilledRef.current = takeFilled;
+  useEffect(() => {
+    const on = (e: Event) => {
+      if (!rewardKey || (e as CustomEvent<string>).detail !== rewardKey) return;
+      awaitFilled.current = true;
+      takeFilledRef.current();
+    };
+    window.addEventListener(REWARD_FILLED_EVENT, on);
+    return () => window.removeEventListener(REWARD_FILLED_EVENT, on);
+  }, [rewardKey]);
+  useEffect(() => takeFilledRef.current(), [shownReward]);
 
   // "Wallpaper favourites" on for this artist (local so the menu label flips right away)
   const wallpaperFavOn = !!(coverTargets?.artistId && findArtist(coverTargets.artistId)?.wallpaperFav);
@@ -812,23 +847,10 @@ export function ImageViewer({
   };
 
   /** Creator + reward name of the current set (for MEGA folder and rename base). */
-  const rewardInfo = (): { creator?: string; reward?: string } => {
-    const artist = coverTargets?.artistId ? findArtist(coverTargets.artistId) : undefined;
-    let reward: string | undefined;
-    if (artist && coverTargets?.rewardId) {
-      for (const p of artist.platforms) {
-        for (const m of p.months) {
-          const r = m.rewards.find((rr) => rr.id === coverTargets.rewardId);
-          if (r) {
-            reward = r.title;
-            break;
-          }
-        }
-        if (reward) break;
-      }
-    }
-    return { creator: artist?.name, reward };
-  };
+  const rewardInfo = (): { creator?: string; reward?: string } => ({
+    creator: shownArtist?.name,
+    reward: shownReward?.title,
+  });
   /** Bundle name: "creator - reward (count)", else "N photos". */
   const bundleName = (count: number) => {
     const { creator, reward } = rewardInfo();
@@ -2460,6 +2482,10 @@ export function ImageViewer({
         /* Overview: all files as tiles by folder. Wheel scrolls, Ctrl+wheel resizes. */
         <div
           ref={gridTiles.ref}
+          // files dropped beside a folder's box go into the reward itself
+          data-drop-clip=""
+          data-drop-reward={shownReward?.id}
+          data-drop-label={shownReward?.title}
           className={cn(
             "flex-1 overflow-y-auto px-5 pb-8",
             // here the selection row would cover the first tiles
@@ -2467,7 +2493,13 @@ export function ImageViewer({
           )}
         >
           {gridGroups.map((g) => (
-            <div key={g.group || "__own__"} className="mb-6 last:mb-0">
+            <div
+              key={g.group || "__own__"}
+              // files dropped on a folder's box go into that folder
+              data-drop-folder={shownReward && g.group ? g.items.find((it) => it.groupDir)?.groupDir : undefined}
+              data-drop-folder-label={shownReward && g.group ? `${shownReward.title} › ${g.group}` : undefined}
+              className="mb-6 last:mb-0"
+            >
               {g.group && (
                 <div
                   onContextMenu={(e) => folderMenu(e, g.group)}

@@ -1148,10 +1148,15 @@ html[data-accent="cyberpunk"] .hcard-glow {
   border-style: solid;
   border-color: #f6c453;
 }
+/* a creator's cover to pick */
+.album-slot--cover .album-slot-in {
+  border-style: solid;
+}
 .album-slot--pick {
   cursor: pointer;
 }
-.album-slot--pick:is(:hover, :focus-visible) .album-slot-in {
+.album-slot--pick:is(:hover, :focus-visible) .album-slot-in,
+.album-slot--pick .album-slot-in:focus-visible {
   border-color: var(--sleeve);
   color: var(--sleeve);
 }

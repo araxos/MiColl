@@ -3,16 +3,18 @@
  * setting that turns all of it off. The drawing of lots and the storing is all in the
  * backend (cards.rs).
  */
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ACHIEVEMENTS_EVENT,
   CARDS_EVENT,
   cardsAlbum,
   cardsAlbumPage,
+  cardsFavs,
   cardsMine,
   cardsRecent,
   cardsShining,
   cardsStatus,
+  cardsWishCheck,
   type AlbumInfo,
   type AlbumPlace,
   type CardsStatus,
@@ -94,6 +96,32 @@ export function shineOf(...paths: (string | null | undefined)[]): Shine | undefi
 export const useShine = (...paths: (string | null | undefined)[]): Shine | undefined =>
   useSyncExternalStore(subscribe, () => shineOf(...paths));
 
+/* ---- the favourite cards ---- */
+
+/** Their ids, the last added one first. null until they're known. */
+let favs: string[] | null = null;
+
+async function loadFavs(): Promise<void> {
+  const next = await cardsFavs();
+  if (favs && favs.length === next.length && favs.every((id, i) => id === next[i])) return;
+  favs = next;
+  listeners.forEach((l) => l());
+}
+
+export const isFavCard = (card: string): boolean => !!favs?.includes(card);
+export const useFavCard = (card: string): boolean => useSyncExternalStore(subscribe, () => isFavCard(card));
+
+/** The favourite cards whose picture is on show, the last added one first. */
+export function useFavCards(): HoloCard[] | null {
+  const mine = useMyCards();
+  const ids = useSyncExternalStore(subscribe, () => favs);
+  return useMemo(() => {
+    if (!mine || !ids) return null;
+    const by = new Map(mine.map((c) => [c.id, c]));
+    return ids.flatMap((id) => by.get(id) ?? []);
+  }, [mine, ids]);
+}
+
 /** Call `fn` when something changed about the cards (`coins`: also when a coin was reached). */
 function useCardsEvent(fn: () => void, coins = false): void {
   const latest = useRef(fn);
@@ -118,10 +146,13 @@ function useCardsEvent(fn: () => void, coins = false): void {
   }, [coins]);
 }
 
-/** Mounted once: keeps what shines up to date, with the library and with the cards. */
+/** Mounted once: keeps what shines and the favourite cards up to date, with the library and with the cards. */
 export function CardsSync(): null {
   const { artists } = useData();
-  const load = () => void loadShining().catch(() => {});
+  const load = () => {
+    void loadShining().catch(() => {});
+    void loadFavs().catch(() => {});
+  };
   useEffect(() => {
     if (!isTauri()) return;
     const id = window.setTimeout(load, 150);
@@ -204,6 +235,10 @@ export const useMyCards = (): HoloCard[] | null => useAlbumData("mine", cardsMin
 /** The last cards that were pulled, the newest first. */
 export const usePulls = (most: number): HoloPull[] | null =>
   useAlbumData(`recent ${most}`, (sfw) => cardsRecent(sfw, most));
+
+/** Why each of these pictures can't be a wish card, null = it can. */
+export const useWishCheck = (paths: string[]): (string | null)[] | null =>
+  useAlbumData(`wish ${paths.join("|")}`, (sfw) => cardsWishCheck(paths, sfw));
 
 /** The places on one page. */
 export const useAlbumPage = (creator: number): AlbumPlace[] | null =>

@@ -32,8 +32,11 @@ function commonDir(dirs: string[]): string {
   return first.slice(0, n).join("/");
 }
 
-/** Sorted images with their subfolder ("" = reward folder). Doesn't change the input. */
-export function buildFolderOrder<T extends ImgLike>(images: T[]): { image: T; group: string }[] {
+/**
+ * Sorted images with their subfolder ("" = reward folder). Doesn't change the input.
+ * dir = the full path of that subfolder (only set for real files in one).
+ */
+export function buildFolderOrder<T extends ImgLike>(images: T[]): { image: T; group: string; dir?: string }[] {
   const base = commonDir(images.filter((im) => im.path).map((im) => dirOf(im.path as string)));
   const groupOf = (im: T): string => {
     if (im.path) {
@@ -48,7 +51,10 @@ export function buildFolderOrder<T extends ImgLike>(images: T[]): { image: T; gr
     return d ? d.split("/")[0] : "";
   };
   return images
-    .map((image) => ({ image, group: groupOf(image) }))
+    .map((image) => {
+      const group = groupOf(image);
+      return { image, group, dir: group && base && image.path ? `${base}/${group}` : undefined };
+    })
     .sort((a, b) => {
       if (a.group !== b.group) {
         if (!a.group) return -1; // reward-folder files before any subfolder

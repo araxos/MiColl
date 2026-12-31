@@ -67,7 +67,7 @@ export function RecentCardsPage({ onLock }: { onLock?: () => void }) {
             </h2>
             <div className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-4">
               {d.pulls.map((p) => (
-                <PulledCard key={p.pull} pull={p} />
+                <PulledCard key={p.pull} card={p} />
               ))}
             </div>
           </section>

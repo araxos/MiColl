@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
-import { Gem, Lock, Search } from "lucide-react";
+import { Gem, Heart, Lock, Search } from "lucide-react";
 import { useActions } from "@/actions";
 import { cardsPolish, cardsShowFoil, type HoloCard as CardData } from "@/api/library";
 import { FlareLayer } from "@/components/cards/CardFlare";
 import { HoloCard } from "@/components/cards/HoloCard";
 import { Button } from "@/components/ui/Button";
 import { useDialogTheme } from "@/lib/dialogTheme";
-import { cardsNow, cardsStandStill, useMyCards } from "@/lib/holoCards";
+import { useSetFavCard } from "@/lib/cardMenu";
+import { cardsNow, cardsStandStill, useFavCard, useMyCards } from "@/lib/holoCards";
 import { FOIL_NAMES, foilSwatch } from "@/lib/holoLook";
 import { HOLO_FOILS, type HoloFoil } from "@/lib/holoPicture";
 import { useHideNames } from "@/lib/hideNames";
@@ -105,6 +106,9 @@ function Detail({
   const dlg = useDialogTheme();
   const hideNames = useHideNames();
   const { showToast } = useActions();
+  const fav = useFavCard(now.id);
+  const setFav = useSetFavCard();
+  const favLabel = fav ? t("Remove from favourite cards") : t("Add to favourite cards");
   const still = cardsStandStill();
   // while it's polished it shows what the animation is at, not what is stored already
   const [held, setHeld] = useState<CardData | null>(null);
@@ -163,10 +167,24 @@ function Detail({
         )}
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
-        <h2 className={cn("truncate text-lg font-semibold text-zinc-100", hideNames && "opacity-0 transition-opacity hover:opacity-100")}>
-          {card.creator ?? t("Holo card")}
-        </h2>
-        <p className="truncate text-sm text-zinc-400">{hideNames ? " " : card.title}</p>
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className={cn("truncate text-lg font-semibold text-zinc-100", hideNames && "opacity-0 transition-opacity hover:opacity-100")}>
+              {card.creator ?? t("Holo card")}
+            </h2>
+            <p className="truncate text-sm text-zinc-400">{hideNames ? " " : card.title}</p>
+          </div>
+          <button
+            type="button"
+            aria-pressed={fav}
+            aria-label={favLabel}
+            title={favLabel}
+            onClick={() => setFav(now.id, !fav)}
+            className={cn("grid h-9 w-9 shrink-0 place-items-center", fav ? dlg.controlOn : dlg.control)}
+          >
+            <Heart className={cn("h-4 w-4", fav && "fill-current")} />
+          </button>
+        </div>
 
         <p className="mt-5 text-sm font-semibold text-zinc-100">
           {t("Foils")}

@@ -25,7 +25,9 @@ import { TagsPage } from "@/pages/TagsPage";
 import { CardsPage } from "@/pages/CardsPage";
 import { AlbumPage } from "@/pages/AlbumPage";
 import { RecentCardsPage } from "@/pages/RecentCardsPage";
+import { FavoriteCardsPage } from "@/pages/FavoriteCardsPage";
 import { CardWindow } from "@/components/cards/CardWindow";
+import { WishPick } from "@/components/cards/WishPick";
 import { WishSwap } from "@/components/cards/WishSwap";
 import { CardsSync, useHoloCards } from "@/lib/holoCards";
 import { FavoritesPage } from "@/pages/FavoritesPage";
@@ -389,6 +391,7 @@ export default function App() {
             {/* packs found in an import */}
             <PackNotice active={booted && !locked} />
             <CardsSync />
+            {!locked && holoCards && <WishPick />}
             {!locked && holoCards && <WishSwap />}
             {!locked && holoCards && <CardWindow />}
             <AnimatePresence>
@@ -418,6 +421,10 @@ export default function App() {
               <Route
                 path="/cards/recent"
                 element={holoCards ? <RecentCardsPage onLock={lockNow} /> : <Navigate replace to="/" />}
+              />
+              <Route
+                path="/cards/favorites"
+                element={holoCards ? <FavoriteCardsPage onLock={lockNow} /> : <Navigate replace to="/" />}
               />
               <Route
                 path="/cards/:creatorId"

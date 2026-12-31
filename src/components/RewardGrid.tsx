@@ -32,7 +32,7 @@ import { isTauri } from "@/lib/tauri";
 import { useCardSize } from "@/lib/useCardSize";
 import { useDragOut } from "@/lib/dragOut";
 import { useTileShapeFor, type TileScope } from "@/lib/tileShape";
-import { buildFolderOrder } from "@/lib/rewardOrder";
+import { rewardItems } from "@/lib/rewardItems";
 import { useDialogTheme } from "@/lib/dialogTheme";
 import { useAccent } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -545,23 +545,8 @@ export function RewardGrid({
     // opening it clears "new" (through the store so it stays cleared)
     if (r.fresh) markRewardSeen(r.id);
     // reward folder files first, then subfolders (A-Z), with the subfolder on each image
-    const ordered = buildFolderOrder(r.images);
-    const vItems: ViewerItem[] = ordered.length
-      ? ordered.map(({ image: im, group }) => ({
-          id: im.id,
-          title: im.name ? `${r.title} — ${im.name}` : r.title,
-          src: im.src,
-          path: im.path,
-          displayPath: im.displayPath,
-          versionCount: im.versionCount,
-          onOriginal: im.onOriginal,
-          name: im.name ? im.name.split(/[\\/]/).pop() || im.name : undefined,
-          kind: im.kind,
-          favWallpaper: im.favWallpaper,
-          favorite: im.favorite,
-          collections: im.collections,
-          group,
-        }))
+    const vItems: ViewerItem[] = r.images.length
+      ? rewardItems(r)
       : [{ id: r.id, title: r.title, src: "", path: r.cover }];
     // borrowed rewards / collab-only months can't get a cover here
     const virtual = !!r.collabFrom || isVirtualMonthId(monthId);

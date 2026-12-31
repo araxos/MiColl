@@ -11,7 +11,7 @@ import { ImageViewer, type ViewerItem } from "@/components/ImageViewer";
 import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/Button";
 import { useDialogTheme } from "@/lib/dialogTheme";
-import { useGoToFolder } from "@/lib/cardMenu";
+import { useFavItem, useGoToFolder } from "@/lib/cardMenu";
 import { useAlbumPage, useCardsStatus } from "@/lib/holoCards";
 import { useT, useTf } from "@/lib/i18n";
 import { fileUrl } from "@/lib/tauri";
@@ -40,6 +40,7 @@ export function AlbumPage({ onLock }: { onLock?: () => void }) {
   const { wish, unwish } = useWishes();
   const wishItem = useWishItem();
   const goToFolder = useGoToFolder();
+  const favItem = useFavItem();
   const [all, setAll] = useState(showAll);
   const show = (on: boolean) => {
     showAll = on;
@@ -196,6 +197,7 @@ export function AlbumPage({ onLock }: { onLock?: () => void }) {
                           icon: <Images className="h-4 w-4" />,
                           onClick: () => void goToFolder(p.path),
                         },
+                        ...(p.card ? [favItem(p.card.id)] : []),
                         ...wishItem(p.path),
                       ])
                     }

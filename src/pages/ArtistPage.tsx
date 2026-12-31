@@ -37,7 +37,7 @@ import { platformStats, monthOwnedCount, ownRewards, type Month, type Reward, ty
 import { creatorTypeDef, creatorTypeDefs, parseKinds } from "@/lib/creatorTypes";
 import { tagDef, isNsfwTag, nsfwChipColors } from "@/lib/artistTags";
 import { useCardSize } from "@/lib/useCardSize";
-import { buildFolderOrder } from "@/lib/rewardOrder";
+import { rewardItems } from "@/lib/rewardItems";
 import { openDuplicates } from "@/lib/duplicates";
 import { PLATFORMS } from "@/lib/platforms";
 import {
@@ -682,24 +682,6 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
   const custom = style === "custom";
 
   // open a month: a single reward jumps into the viewer, else show the rewards
-  /** One reward's gallery as viewer items (same folder order as the month page). */
-  const galleryItems = (r: Reward): ViewerItem[] =>
-    buildFolderOrder(r.images).map(({ image: im, group }) => ({
-      id: im.id,
-      title: im.name ? `${r.title} — ${im.name.split(/[\\/]/).pop() || im.name}` : r.title,
-      src: im.src,
-      path: im.path,
-      displayPath: im.displayPath,
-      versionCount: im.versionCount,
-      onOriginal: im.onOriginal,
-      name: im.name ? im.name.split(/[\\/]/).pop() || im.name : undefined,
-      kind: im.kind,
-      favWallpaper: im.favWallpaper,
-      favorite: im.favorite,
-      collections: im.collections,
-      group,
-    }));
-
   const openMonth = (monthId: string) => {
     const m = platform?.months.find((mm) => mm.id === monthId);
     // borrowed collabs always open as cards
@@ -707,7 +689,7 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
     // only skip to the gallery for a "root" reward (loose files in the month),
     // not for a named folder or a month imported with "Open as folder cards"
     if (m && !m.openAsCards && only && only.isRoot && only.images.length > 0) {
-      const items = galleryItems(only);
+      const items = rewardItems(only);
       setMonthViewer({
         items,
         index: 0,
@@ -774,7 +756,7 @@ export function ArtistPage({ onLock }: { onLock: () => void }) {
         // only own rewards
         for (const r of ownRewards(m)) {
           if (!r.images.some((im) => im.path === path)) continue;
-          const items = galleryItems(r);
+          const items = rewardItems(r);
           setFavViewer(null);
           selectPlatform(p);
           setMonthViewer({

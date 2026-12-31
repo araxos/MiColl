@@ -97,6 +97,8 @@ pub fn ensure_tables(conn: &Connection) -> rusqlite::Result<()> {
     let _ = conn.execute("ALTER TABLE holo_packs ADD COLUMN back INTEGER NOT NULL DEFAULT 0", []);
     // when its last card was turned over (unix seconds; before this was noted: NULL)
     let _ = conn.execute("ALTER TABLE holo_packs ADD COLUMN seen INTEGER", []);
+    // the favourite cards, a higher number was added later (0 = it's none)
+    let _ = conn.execute("ALTER TABLE holo_cards ADD COLUMN fav INTEGER NOT NULL DEFAULT 0", []);
     Ok(())
 }
 
@@ -1143,6 +1145,25 @@ pub fn show_foil(conn: &Connection, card: &str, foil: &str) -> Result<(), String
     Ok(())
 }
 
+/// The favourite cards, the last added one first. Also those whose picture is hidden right now.
+pub fn favs(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT id FROM holo_cards WHERE fav > 0 ORDER BY fav DESC")?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
+    rows.collect()
+}
+
+/// Add a card to the favourite cards or take it off. One that is in keeps its place.
+pub fn set_fav(conn: &Connection, card: &str, on: bool) -> Result<(), String> {
+    foils_of(conn, card)?;
+    let set = if on {
+        "UPDATE holo_cards SET fav = (SELECT MAX(fav) + 1 FROM holo_cards) WHERE id = ?1 AND fav = 0"
+    } else {
+        "UPDATE holo_cards SET fav = 0 WHERE id = ?1"
+    };
+    conn.execute(set, params![card]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /* ---- wishes ------------------------------------------------------------------ */
 
 /// Wish for a picture, on `slot` (whatever was there goes) or on the first free place.
@@ -1192,6 +1213,35 @@ pub fn wish(conn: &Connection, key: Option<[u8; 32]>, path: &str, slot: Option<i
     )
     .map_err(e)?;
     Ok(slot)
+}
+
+/// Why each of these pictures can't be wished for (the words of `wish`, and "wish-moving"
+/// for videos and GIFs), None = it can. Reads no file: a shape nobody looked at yet passes.
+pub fn wish_check(conn: &Connection, paths: &[String], sfw: bool) -> rusqlite::Result<Vec<Option<&'static str>>> {
+    let library = library(conn)?;
+    let on: HashMap<&str, bool> = on_show_of(&library, sfw).map(|p| (p.path.as_str(), p.off)).collect();
+    let (wide, twins) = (wide(conn)?, twins(conn)?);
+    paths
+        .iter()
+        .map(|p| {
+            let path = original(conn, p)?;
+            if !is_card_picture(&path) {
+                return Ok(Some("wish-moving"));
+            }
+            let none = (-1, String::new());
+            if card_at(conn, &path, twins.get(&path).unwrap_or(&none))?.is_some_and(|(_, foils, _)| has_all(&foils)) {
+                return Ok(Some("wish-pulled"));
+            }
+            if wide.contains(&path) {
+                return Ok(Some("wish-wide"));
+            }
+            Ok(match on.get(path.as_str()) {
+                None => Some("wish-foreign"),
+                Some(true) => Some("wish-type"),
+                Some(false) => None,
+            })
+        })
+        .collect()
 }
 
 pub fn unwish(conn: &Connection, slot: i64) -> rusqlite::Result<()> {
@@ -2240,6 +2290,33 @@ mod tests {
     }
 
     #[test]
+    fn favourite_cards_stay_in_the_order_they_were_added() {
+        let lib = Lib::new("favs", 6);
+        lib.packs(5);
+        let first = lib.open(&mut rng(1)).unwrap();
+        let id = |i: usize| first.cards[i].id.clone();
+        // (one can be added while the pack still lies open)
+        for i in [2, 0, 4] {
+            set_fav(&lib.conn, &id(i), true).unwrap();
+        }
+        assert_eq!(favs(&lib.conn).unwrap(), [id(4), id(0), id(2)]);
+        set_fav(&lib.conn, &id(2), true).unwrap();
+        assert_eq!(favs(&lib.conn).unwrap(), [id(4), id(0), id(2)], "it was in already");
+        set_fav(&lib.conn, &id(0), false).unwrap();
+        set_fav(&lib.conn, &id(0), false).unwrap();
+        set_fav(&lib.conn, &id(0), true).unwrap();
+        assert_eq!(favs(&lib.conn).unwrap(), [id(0), id(4), id(2)]);
+        // the pack, new foils and the next start change nothing
+        revealed(&lib.conn, first.id).unwrap();
+        polish(&lib.conn, &id(0), &mut rng(3)).unwrap();
+        let second = lib.open(&mut rng(2)).unwrap();
+        revealed(&lib.conn, second.id).unwrap();
+        ensure_tables(&lib.conn).unwrap();
+        assert_eq!(favs(&lib.conn).unwrap(), [id(0), id(4), id(2)]);
+        assert!(set_fav(&lib.conn, "gone", true).is_err());
+    }
+
+    #[test]
     fn the_last_pulls_come_first() {
         let lib = Lib::new("recent", 6);
         lib.status(100);
@@ -2537,6 +2614,43 @@ mod tests {
         // a deleted picture's place can be taken
         lib.unlist(&left[3]);
         assert_eq!(lib.wish(&left[5]), 3);
+    }
+
+    #[test]
+    fn the_check_says_what_a_wish_would_say() {
+        let lib = Lib::new("check", 3);
+        let at = |i: usize| lib.dir.join(format!("{i:04}.jpg")).to_string_lossy().into_owned();
+        lib.creator(2, r#"["nsfw"]"#);
+        lib.creator(3, "[]");
+        lib.conn.execute("UPDATE artists SET kind = 'Model' WHERE id = 3", []).unwrap();
+        lib.conn.execute("UPDATE artists SET kind = 'Artist' WHERE id < 3", []).unwrap();
+        let (secret, model) = (lib.picture(2, "s.jpg", b"secret"), lib.picture(3, "m.jpg", b"model"));
+        let (gif, wide) = (lib.picture(1, "g.gif", b"gif"), lib.picture(1, "w.jpg", b"wide"));
+        lib.conn.execute("INSERT INTO holo_shapes(file_path, disk, wide) VALUES(?1, 4, 1)", params![wide]).unwrap();
+        // a cover cropped from a picture stands for it, one from elsewhere doesn't count
+        lib.conn.execute("INSERT INTO cover_crops VALUES('crop.jpg', ?1)", params![at(1)]).unwrap();
+        lib.packs(1);
+        let pack = lib.open(&mut rng(1)).unwrap();
+        revealed(&lib.conn, pack.id).unwrap();
+        lib.conn.execute("DELETE FROM holo_cards WHERE file_path <> ?1", params![pack.cards[0].path]).unwrap();
+        let full = pack.cards[0].path.clone();
+        lib.conn.execute("UPDATE holo_cards SET foils = ?1", params![FOILS.join(",")]).unwrap();
+        set_types(&lib.conn, &["Artist".into()]).unwrap();
+        set_upright(&lib.conn, true).unwrap();
+        let crop = lib.dir.join("covers").join("crop.jpg").to_string_lossy().into_owned();
+        let ask = [at(0), crop, secret, model, gif, wide, full, "K:/own.jpg".into()];
+        for sfw in [false, true] {
+            let said = wish_check(&lib.conn, &ask, sfw).unwrap();
+            for (path, said) in ask.iter().zip(said) {
+                // (a file that can't be read and a GIF have other words there)
+                if path.ends_with("own.jpg") || path.ends_with(".gif") {
+                    assert_eq!(said, Some(if path.ends_with("gif") { "wish-moving" } else { "wish-foreign" }));
+                    continue;
+                }
+                assert_eq!(wish(&lib.conn, None, path, Some(0), sfw).err().as_deref(), said, "{path}, sfw {sfw}");
+                unwish(&lib.conn, 0).unwrap();
+            }
+        }
     }
 
     #[test]

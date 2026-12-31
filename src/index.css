@@ -11131,6 +11131,25 @@ html[data-animations="on"]:is([data-accent="original"], [data-accent="purple"], 
   box-shadow: inset 0 -2px 0 #5ef6ff;
 }
 
+/* ---- Sakura: the top bar's icons -------------------------------------------- */
+/* All in the same rose ink with a soft glow, like iridescent's (#sak-bar-ink is in
+   Layout); on hover a petal-cut blush behind the icon */
+[data-accent="sakura"] .app-header button.h-9.w-9 svg,
+[data-accent="sakura"] .app-header .hdr-search > svg {
+  stroke: url(#sak-bar-ink);
+  filter: drop-shadow(0 0 3px rgba(255, 150, 196, 0.4));
+}
+[data-accent="sakura"] .app-header button.h-9.w-9 {
+  border-radius: 0.35rem 0.9rem 0.35rem 0.9rem;
+}
+[data-accent="sakura"] .app-header button.h-9.w-9:not([data-lit], [class*="hover:bg-rose"]):hover {
+  background-color: rgba(255, 178, 210, 0.18);
+}
+/* the MiSD button while its disk isn't connected stays dimmed */
+[data-accent="sakura"] .app-header button.text-zinc-500 svg {
+  opacity: 0.5;
+}
+
 /* ---- Cyberpunk: the creator page's HUD plate ----------------------------- */
 /* Behind "All Creators" / types / platform tabs / Details. Cut corners (top left,
    bottom right). The element is the see-through face (clipped to the cut shape):

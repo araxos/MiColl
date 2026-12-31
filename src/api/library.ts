@@ -1780,6 +1780,14 @@ export async function cardsShowFoil(card: string, foil: HoloFoil): Promise<void>
   await invoke("cards_show_foil", { card, foil });
 }
 
+/** The ids of the favourite cards, the last added one first. */
+export async function cardsFavs(): Promise<string[]> {
+  return invoke<string[]>("cards_favs");
+}
+export async function cardsSetFav(card: string, on: boolean): Promise<void> {
+  await invoke("cards_set_fav", { card, on });
+}
+
 /** An import is done and its files are where they stay: its rewards may hold packs now (CARDS_FOUND_EVENT). */
 export async function cardsImportDone(): Promise<void> {
   await invoke("cards_import_done");
@@ -1787,6 +1795,11 @@ export async function cardsImportDone(): Promise<void> {
 
 /** Packs were found in an import, the payload is how many. */
 export const CARDS_FOUND_EVENT = "cards-found";
+
+/** Why each of these pictures can't be a wish card ("wish-pulled", …), null = it can. */
+export async function cardsWishCheck(paths: string[], sfw: boolean): Promise<(string | null)[]> {
+  return invoke<(string | null)[]>("cards_wish_check", { paths, sfw });
+}
 
 export async function cardsUnwish(slot: number): Promise<void> {
   await invoke("cards_unwish", { slot });
@@ -2507,8 +2520,9 @@ export async function fillRewardPlan(
   rewardId: string,
   paths: string[],
   keepFolders?: string[],
+  into?: string,
 ): Promise<FillPlan> {
-  return invoke<FillPlan>("fill_reward_plan", { rewardId: Number(rewardId), paths, keepFolders });
+  return invoke<FillPlan>("fill_reward_plan", { rewardId: Number(rewardId), paths, keepFolders, into });
 }
 
 /**
@@ -2527,6 +2541,8 @@ export async function fillReward(
   job?: number,
   /** Dropped folders that land as a subfolder of the reward, keeping their name. */
   keepFolders?: string[],
+  /** A folder of the reward the files go into (full path), else the reward itself. */
+  into?: string,
 ): Promise<FillReport> {
   return invoke<FillReport>("fill_reward", {
     rewardId: Number(rewardId),
@@ -2535,6 +2551,7 @@ export async function fillReward(
     moveSources,
     job,
     keepFolders,
+    into,
   });
 }
 

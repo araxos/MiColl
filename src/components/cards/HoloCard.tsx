@@ -1,12 +1,13 @@
 import { useState, type CSSProperties, type MouseEvent } from "react";
 import { motion, useMotionValue } from "framer-motion";
-import { Star } from "lucide-react";
+import { Heart, Star } from "lucide-react";
 import type { HoloCard as CardData } from "@/api/library";
 import { CardFlare } from "@/components/cards/CardFlare";
 import { CardBack } from "@/components/cards/PackArt";
 import { Cover } from "@/components/Cover";
 import { HoloCover } from "@/components/HoloCover";
 import { useHideNames } from "@/lib/hideNames";
+import { useFavCard } from "@/lib/holoCards";
 import { foilSwatch } from "@/lib/holoLook";
 import type { HoloFoil } from "@/lib/holoPicture";
 import { useT } from "@/lib/i18n";
@@ -34,6 +35,7 @@ export function HoloCard({
   open,
   still = false,
   quiet = false,
+  noHeart = false,
   onTurn,
   onOpen,
   onContextMenu,
@@ -44,6 +46,8 @@ export function HoloCard({
   still?: boolean;
   /** In the album: no light around it. */
   quiet?: boolean;
+  /** Among the favourite cards: they don't say it on each one. */
+  noHeart?: boolean;
   onTurn?: () => void;
   /** A click on the open card. */
   onOpen?: () => void;
@@ -53,6 +57,7 @@ export function HoloCard({
   const hideNames = useHideNames();
   const [over, setOver] = useState(false);
   const tilt = { rotateX: useMotionValue(0), rotateY: useMotionValue(0), transformPerspective: useMotionValue(0) };
+  const fav = useFavCard(card.id) && open && !noHeart;
   const glow = GLOW[card.foil];
   return (
     <div className="relative">
@@ -135,6 +140,14 @@ export function HoloCard({
             </div>
           </motion.div>
         </motion.div>
+        {fav && (
+          <span
+            title={t("Favourite card")}
+            className="absolute -left-1.5 -top-1.5 grid h-6 w-6 place-items-center rounded-full bg-[#ffe1e8] text-[#c2184f] shadow-lg"
+          >
+            <Heart className="h-3.5 w-3.5 fill-current" />
+          </span>
+        )}
         {open && card.wish && !quiet && (
           <span
             title={t("A wish came true")}

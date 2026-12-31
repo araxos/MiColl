@@ -15,6 +15,21 @@ import { isVideoPath } from "@/lib/videoThumb";
 /** All places are taken: the window asks which wish goes (WishSwap). detail = the picture. */
 export const WISH_SWAP_EVENT = "micoll:wishswap";
 
+/** Pick a creator's cover for a wish place (WishPick). detail = the place, null = the first free one. */
+export const WISH_PICK_EVENT = "micoll:wishpick";
+export const openWishPick = (slot?: number) =>
+  window.dispatchEvent(new CustomEvent<number | null>(WISH_PICK_EVENT, { detail: slot ?? null }));
+
+/** Why a picture can't be a wish card (cards.rs has the short words). */
+export const NO_WISH: Record<string, string> = {
+  "wish-pulled": "You already have this card in every foil",
+  "wish-wide": "Only portrait pictures are drawn right now",
+  "wish-type": "Only some creator types are drawn right now",
+  "wish-foreign": "Only pictures of your library can be a wish card",
+  "wish-unreadable": "This picture can’t be reached right now",
+  "wish-moving": "Videos and GIFs can’t be a card",
+};
+
 /** Show a card with its foils, or (without one) all cards to pick the one to polish. */
 export interface CardWindowAsk {
   card?: string;
@@ -58,18 +73,11 @@ export function useWishes(): {
         window.dispatchEvent(new CustomEvent(WISH_SWAP_EVENT, { detail: path }));
         return;
       }
-      const known: Record<string, string> = {
-        "wish-pulled": t("You already have this card in every foil"),
-        "wish-wide": t("Only portrait pictures are drawn right now"),
-        "wish-type": t("Only some creator types are drawn right now"),
-        "wish-foreign": t("Only pictures of your library can be a wish card"),
-        "wish-unreadable": t("This picture can’t be reached right now"),
-      };
       showToast(
-        known[why]
+        NO_WISH[why]
           ? {
               tone: "warn",
-              title: known[why],
+              title: t(NO_WISH[why]),
               detail:
                 why === "wish-wide"
                   ? t("You can change that in the settings under “Holo cards”.")
