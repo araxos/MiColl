@@ -3010,4 +3010,11 @@ export const dict: Dict = {
   "Which creator’s cover do you wish for?": "どのクリエイターのカバーを願いますか？",
   "It replaces the wish card you clicked.": "クリックした願いのカードと入れ替わります。",
   "Videos and GIFs can’t be a card": "動画とGIFはカードにできません",
+  "Guide lines": "ガイド線",
+  "Thirds": "三分割",
+  "Close-up": "アップ",
+  "Upper body": "上半身",
+  "Full body": "全身",
+  "Center lines": "中央線",
+  "No lines": "線なし",
 };

@@ -17,12 +17,18 @@ interface Picture {
   on: boolean;
 }
 
-type Gpu = { canvas: HTMLCanvasElement; gl: WebGLRenderingContext; u: Record<string, WebGLUniformLocation | null> };
+type Gpu = {
+  canvas: HTMLCanvasElement;
+  gl: WebGLRenderingContext;
+  u: Record<string, WebGLUniformLocation | null>;
+  /** Its picture is there. Until then nothing is drawn, the still picture shows. */
+  ready: boolean;
+};
 
 /** `run(false)` holds the picture where it is. */
 export type CardPicture = { run: (on: boolean) => void; stop: () => void };
 
-function start(name: string, frag: string): Gpu | null {
+function start(name: string, frag: string, picture: boolean): Gpu | null {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = MAX;
   // (it's copied right after drawing, so the buffer doesn't have to be kept)
@@ -52,18 +58,31 @@ function start(name: string, frag: string): Gpu | null {
   const a = gl.getAttribLocation(p, "a");
   gl.enableVertexAttribArray(a);
   gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
-  return { canvas, gl, u: Object.fromEntries(["uT", "uSeed", "uPx"].map((n) => [n, gl.getUniformLocation(p, n)])) };
+  return { canvas, gl, u: Object.fromEntries(["uT", "uSeed", "uPx"].map((n) => [n, gl.getUniformLocation(p, n)])), ready: !picture };
+}
+
+/** Give the shader its picture (uPicture, 0..1 from the top left). */
+async function load({ gl }: Gpu, url: string) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 }
 
 /**
  * Returns the function that puts such a picture into a canvas (null without WebGL). `sharp` =
  * pixels per pixel on the screen; something soft needs only half of them. `together` = all of
- * them show the same moment.
+ * them show the same moment. `picture` = a picture the shader reads as uPicture.
  */
 export function cardPainter(
   name: string,
   frag: string,
-  { sharp = 1, together = false }: { sharp?: number; together?: boolean } = {},
+  { sharp = 1, together = false, picture }: { sharp?: number; together?: boolean; picture?: string } = {},
 ): (to: HTMLCanvasElement, seed: number) => CardPicture | null {
   const all = new Set<Picture>();
   let gpu: Gpu | null = null;
@@ -73,7 +92,7 @@ export function cardPainter(
   let offIdle: (() => void) | null = null;
 
   const draw = (b: Picture) => {
-    if (!gpu) return;
+    if (!gpu?.ready) return;
     const { canvas, gl, u } = gpu;
     const scale = Math.min(window.devicePixelRatio || 1, 2) * sharp;
     const fit = Math.min(1, MAX / Math.max(1, b.to.clientWidth * scale, b.to.clientHeight * scale));
@@ -116,7 +135,17 @@ export function cardPainter(
   };
 
   return (to, seed) => {
-    gpu ??= start(name, frag);
+    if (!gpu) {
+      const mine = (gpu = start(name, frag, !!picture));
+      if (mine && picture)
+        load(mine, picture).then(
+          () => {
+            mine.ready = true;
+            if (gpu === mine) all.forEach(draw);
+          },
+          () => console.warn(`${name}: no picture`),
+        );
+    }
     const g = to.getContext("2d");
     if (!gpu || !g) return null;
     const b: Picture = { to, g, seed, t: together ? time : 0, on: false };

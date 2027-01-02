@@ -3060,4 +3060,11 @@ export const dict: Dict = {
   "Which creator’s cover do you wish for?": "Welches Creator-Cover wünschst du dir?",
   "It replaces the wish card you clicked.": "Es ersetzt die angeklickte Wunschkarte.",
   "Videos and GIFs can’t be a card": "Videos und GIFs können keine Karte sein",
+  "Guide lines": "Hilfslinien",
+  "Thirds": "Drittel",
+  "Close-up": "Nahaufnahme",
+  "Upper body": "Oberkörper",
+  "Full body": "Ganzer Körper",
+  "Center lines": "Mittellinien",
+  "No lines": "Keine Linien",
 };

@@ -3010,4 +3010,11 @@ export const dict: Dict = {
   "Which creator’s cover do you wish for?": "你想要哪位创作者的封面？",
   "It replaces the wish card you clicked.": "它会替换你点击的心愿卡。",
   "Videos and GIFs can’t be a card": "视频和 GIF 不能成为卡片",
+  "Guide lines": "参考线",
+  "Thirds": "三分线",
+  "Close-up": "特写",
+  "Upper body": "上半身",
+  "Full body": "全身",
+  "Center lines": "中心线",
+  "No lines": "无线条",
 };

@@ -9114,14 +9114,25 @@ async fn cards_open_packs(app: AppHandle, count: usize, sfw: bool, theme: String
 /// All cards of these packs were turned over: from now on they shine.
 #[tauri::command]
 fn cards_revealed(app: AppHandle, db: State<Db>, packs: Vec<i64>) -> Result<(), String> {
+    let mut away = Vec::new();
     {
         let conn = db.conn();
         for pack in packs {
             cards::revealed(&conn, pack).map_err(map_err)?;
+            away.extend(cards::away_rewards(&conn, pack).map_err(map_err)?);
         }
         achievements::check_cards(&conn);
     }
     cards_changed(&app);
+    // a card from the MiSD disk keeps its picture when the disk is unplugged
+    if !away.is_empty() {
+        std::thread::spawn(move || {
+            let (db, key) = (app.state::<Db>(), session_key(&app.state::<DekState>()));
+            for reward in away {
+                fill_sd_previews(&app, &db.conn(), key, Some(reward));
+            }
+        });
+    }
     Ok(())
 }
 

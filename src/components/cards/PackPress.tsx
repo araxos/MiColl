@@ -71,11 +71,11 @@ const PRESSES: Record<AccentKey, Press> = {
   iridescent: {
     frag: LIGHT_SLIT,
     pack: iriPackUrl,
-    ink: "#fff",
-    shadow: "rgba(20, 10, 60, 0.55)",
+    ink: "#4b3f86",
+    shadow: "rgba(255, 255, 255, 0.75)",
     bottom: 18,
     name: { font: [600, '"Iri Unbounded"'], size: 8.6, gap: 0.02 },
-    cards: { font: [500, '"Iri Unbounded"'], size: 4.4, opacity: 0.85 },
+    cards: { font: [500, '"Iri Unbounded"'], size: 4.4 },
   },
   cyberpunk: {
     frag: HOLOGRAM,

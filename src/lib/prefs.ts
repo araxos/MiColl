@@ -104,6 +104,7 @@ const SYNCED = [
   "micoll.expandSize",
   "micoll.brushSize",
   "micoll.cropPreset",
+  "micoll.cropGuide",
   "micoll.classFilter",
   "micoll.typeFilter",
 ] as const;

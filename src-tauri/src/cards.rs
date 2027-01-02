@@ -975,6 +975,16 @@ pub fn revealed(conn: &Connection, pack: i64) -> rusqlite::Result<()> {
     tx.commit()
 }
 
+/// The rewards on the MiSD disk that new cards of a pack are from.
+pub fn away_rewards(conn: &Connection, pack: i64) -> rusqlite::Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT r.id FROM holo_cards c JOIN images i ON i.file_path = c.file_path
+           JOIN rewards r ON r.id = i.reward_id WHERE c.pack = ?1 AND r.sd_volume IS NOT NULL",
+    )?;
+    let rows = stmt.query_map(params![pack], |r| r.get(0))?;
+    rows.collect()
+}
+
 /* ---- packs for the phone ----------------------------------------------------- */
 
 /// So many closed packs a phone has along at most.

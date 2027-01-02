@@ -1307,8 +1307,8 @@ fn apply_move_db(
     Ok(())
 }
 
-/// All paths whose thumbnail must survive the move: cover, first image,
-/// and artist/period previews in the folder.
+/// All paths whose thumbnail must survive the move: cover, first image, the pictures of
+/// holo cards and wishes, and artist/period previews in the folder.
 fn preview_paths(conn: &Connection, reward_id: i64, folder: &str) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     if let Ok(Some(Some(c))) = conn
@@ -1328,6 +1328,14 @@ fn preview_paths(conn: &Connection, reward_id: i64, folder: &str) -> Vec<String>
         .optional()
     {
         paths.push(first);
+    }
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT file_path FROM images WHERE reward_id = ?1 AND (file_path IN (SELECT file_path FROM holo_cards) \
+         OR file_path IN (SELECT file_path FROM holo_wishes))",
+    ) {
+        if let Ok(rows) = stmt.query_map(params![reward_id], |r| r.get::<_, String>(0)) {
+            paths.extend(rows.flatten());
+        }
     }
     for table in ["artists", "periods"] {
         let sql = format!(
@@ -2083,6 +2091,66 @@ mod tests {
         let jpeg = thumbs::thumb_jpeg(&thumbs, &cover, 256, None)
             .expect("offline preview serves the post-move path");
         assert!(image::load_from_memory(&jpeg).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The picture of a holo card or a wish isn't always the cover: it shows unplugged too,
+    /// pulled before the move or from the disk.
+    #[test]
+    fn cards_and_wishes_keep_an_offline_preview() {
+        let _job = job_lock();
+        let base = tmp("cards");
+        let conn = db::open(&base.join("t.db")).unwrap();
+        let pack = base.join("local").join("Nora").join("Pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        conn.execute_batch(
+            "INSERT INTO artists(name) VALUES('Nora');
+             INSERT INTO periods(artist_id, label, folder_path) SELECT id, '2026', 'n/2026' FROM artists;",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO rewards(period_id, title, folder_path, image_count) SELECT id, 'Pack', ?1, 5 FROM periods",
+            params![pack.to_string_lossy()],
+        )
+        .unwrap();
+        let rid = conn.last_insert_rowid();
+        for n in 1..=5u8 {
+            let f = pack.join(format!("0{n}.png"));
+            image::RgbImage::from_pixel(32, 32, image::Rgb([40 * n, 40, 90])).save(&f).unwrap();
+            conn.execute(
+                "INSERT INTO images(reward_id, file_path, rel_name) VALUES(?1, ?2, 'x')",
+                params![rid, f.to_string_lossy()],
+            )
+            .unwrap();
+        }
+        let at = |n: u8| -> String {
+            conn.query_row("SELECT file_path FROM images WHERE file_path LIKE ?1", params![format!("%0{n}.png")], |r| r.get(0))
+                .unwrap()
+        };
+        let card = |n: u8, pack: i64| {
+            conn.execute(
+                "INSERT INTO holo_cards(id, file_path, size, hash, foil, foils, pack, pos) VALUES(?1, ?2, ?3, ?1, 'prism', 'prism', ?4, 0)",
+                params![format!("c{n}"), at(n), n, pack],
+            )
+            .unwrap();
+        };
+        card(2, 1);
+        conn.execute("INSERT INTO holo_wishes(slot, file_path, size, hash) VALUES(0, ?1, 3, 'w')", params![at(3)]).unwrap();
+
+        let thumbs = base.join("thumbs");
+        setup(&conn, &base.join("sd").to_string_lossy(), "TestDisk").unwrap();
+        mark_rewards(&conn, &[rid], SdMode::Move, true).unwrap();
+        let sum = transport(&conn, &thumbs, None, false, &|_, _, _| {}).unwrap();
+        assert_eq!(sum.failed, 0, "{:?}", sum.errors);
+        let kept = || (1..=5u8).filter(|n| thumbs::has_sd_preview(&thumbs, &at(*n))).collect::<Vec<_>>();
+        assert_eq!(kept(), [1, 2, 3], "the first one, the card and the wish");
+
+        card(4, 2);
+        assert_eq!(crate::cards::away_rewards(&conn, 2).unwrap(), [rid]);
+        assert_eq!(fill_previews(&conn, &thumbs, None, Some(rid)).unwrap(), 1);
+        assert_eq!(kept(), [1, 2, 3, 4]);
+        std::fs::rename(base.join("sd"), base.join("sd-away")).unwrap();
+        assert!(thumbs::thumb_jpeg(&thumbs, &at(4), 512, None).is_ok());
         let _ = std::fs::remove_dir_all(&base);
     }
 

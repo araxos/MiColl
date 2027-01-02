@@ -7,6 +7,7 @@ import { useAccent } from "@/lib/theme";
 import { useDialogTheme } from "@/lib/dialogTheme";
 import { cn } from "@/lib/utils";
 import { useT, useTf } from "@/lib/i18n";
+import { CROP_GUIDES, useCropGuide, type CropGuide } from "@/lib/cropGuide";
 
 interface Rect {
   x: number;
@@ -30,6 +31,25 @@ function fitBox(nat: { w: number; h: number }, aspect: number): Rect {
     w = h * aspect;
   }
   return { x: (nat.w - w) / 2, y: (nat.h - h) / 2, w, h };
+}
+
+/** A small crop box with its lines (on whole pixels, so they stay sharp). */
+function GuideIcon({ guide }: { guide: CropGuide }) {
+  const [w, h] = [20, 28];
+  const px = (part: number, size: number) => Math.round(part * size - 0.5) + 0.5;
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} width={w} height={h} fill="none" stroke="currentColor" aria-hidden>
+      <rect x="0.5" y="0.5" width={w - 1} height={h - 1} rx="2" />
+      <g opacity="0.75">
+        {guide.v.map((x) => (
+          <path key={`v${x}`} d={`M${px(x, w)} 1V${h - 1}`} />
+        ))}
+        {guide.h.map((y) => (
+          <path key={`h${y}`} d={`M1 ${px(y, h)}H${w - 1}`} />
+        ))}
+      </g>
+    </svg>
+  );
 }
 
 /**
@@ -99,6 +119,7 @@ export function CoverCropModal({
   const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
   const [rect, setRect] = useState<Rect | null>(null);
   const [busy, setBusy] = useState(false);
+  const [guide, pickGuide] = useCropGuide();
   const boxRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   // current drag: handle, box and pointer at the start
@@ -279,12 +300,10 @@ export function CoverCropModal({
             />
             {rect && nat && (
               <>
-                {/* darken everything outside the crop */}
-                <div className="pointer-events-none absolute inset-0 bg-black/55" />
-                {/* crop window: move area + 8 handles */}
+                {/* crop window: move area + 8 handles. Its shadow darkens everything outside */}
                 <div
                   onPointerDown={startDrag("move")}
-                  className="crop-frame absolute cursor-move border-2 shadow-[0_0_0_9999px_rgba(0,0,0,0.55)]"
+                  className="crop-frame absolute cursor-move border-2 shadow-[0_0_0_9999px_rgba(0,0,0,0.72)]"
                   style={{
                     left: pct(rect.x, nat.w),
                     top: pct(rect.y, nat.h),
@@ -293,12 +312,22 @@ export function CoverCropModal({
                   }}
                 >
                   <div className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-white/40" />
-                  {/* rule of thirds lines */}
-                  <div className="pointer-events-none absolute inset-0">
-                    <div className="absolute left-1/3 top-0 h-full w-px bg-white/25" />
-                    <div className="absolute left-2/3 top-0 h-full w-px bg-white/25" />
-                    <div className="absolute left-0 top-1/3 h-px w-full bg-white/25" />
-                    <div className="absolute left-0 top-2/3 h-px w-full bg-white/25" />
+                  {/* the picked lines, with a dark rim so they show on bright pictures too */}
+                  <div data-guide={guide.id} className="pointer-events-none absolute inset-0">
+                    {guide.v.map((x) => (
+                      <div
+                        key={`v${x}`}
+                        className="absolute inset-y-0 w-px bg-white/50 shadow-[0_0_2px_rgba(0,0,0,0.6)]"
+                        style={{ left: pct(x, 1) }}
+                      />
+                    ))}
+                    {guide.h.map((y) => (
+                      <div
+                        key={`h${y}`}
+                        className="absolute inset-x-0 h-px bg-white/50 shadow-[0_0_2px_rgba(0,0,0,0.6)]"
+                        style={{ top: pct(y, 1) }}
+                      />
+                    ))}
                   </div>
                   {HANDLES.map(({ h, style, cursor }) => (
                     <div
@@ -325,7 +354,7 @@ export function CoverCropModal({
       {/* footer buttons */}
       <div
         className={cn(
-          "relative z-10 flex items-center justify-between gap-3 border-t px-6 py-4",
+          "relative z-10 grid grid-cols-[1fr_auto_1fr] items-center gap-3 border-t px-6 py-4",
           dlg.divider,
           bar,
         )}
@@ -333,12 +362,39 @@ export function CoverCropModal({
         <button
           onClick={() => nat && setRect(fitBox(nat, aspect))}
           disabled={!nat || busy}
-          className={cn(ghostBtn, "flex items-center gap-1.5 !px-3 disabled:opacity-40")}
+          className={cn(ghostBtn, "flex items-center gap-1.5 justify-self-start !px-3 disabled:opacity-40")}
         >
           <RotateCcw className="h-4 w-4" />
           {t("Reset box")}
         </button>
-        <div className="flex items-center gap-2">
+        {/* the lines in the box */}
+        <div role="radiogroup" aria-label={t("Guide lines")} className="flex items-center gap-1">
+          {CROP_GUIDES.map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              role="radio"
+              aria-checked={g.id === guide.id}
+              aria-label={t(g.label)}
+              title={t(g.label)}
+              disabled={busy}
+              onClick={() => pickGuide(g)}
+              className={cn(
+                "grid h-10 w-9 place-items-center transition-colors disabled:opacity-50",
+                g.id === guide.id
+                  ? dlg.controlOn
+                  : cn(
+                      "border border-transparent text-zinc-400",
+                      accent === "cyberpunk" ? "rounded-none" : "rounded-lg",
+                      dlg.menuRow,
+                    ),
+              )}
+            >
+              <GuideIcon guide={g} />
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-2 justify-self-end">
           <button onClick={onCancel} disabled={busy} className={ghostBtn}>
             {t("Cancel")}
           </button>

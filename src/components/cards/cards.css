@@ -148,7 +148,9 @@ html:not([data-animations="off"], [data-fx-idle="1"]) .pack-glow[data-live] {
   font-size: 4.1cqw;
   font-weight: 500;
 }
+/* (bright: the foil's shadows are softer, and its light stays off the dark title) */
 .pack[data-skin="iridescent"] .pack-shade {
+  opacity: 0.5;
   background-image: url("../../assets/cards/pack-iri-shade.webp");
 }
 .pack[data-skin="iridescent"] .pack-light {
@@ -161,9 +163,11 @@ html:not([data-animations="off"], [data-fx-idle="1"]) .pack-glow[data-live] {
   background-image: url("../../assets/cards/pack-iri-light-r.webp");
 }
 .pack[data-skin="iridescent"] .pack-title {
+  z-index: 1;
   bottom: 18cqw;
+  color: #4b3f86;
   font-family: "Iri Unbounded", var(--font-sans);
-  text-shadow: 0 0 1.5cqw rgba(20, 10, 60, 0.55);
+  text-shadow: 0 0 2.4cqw rgba(255, 255, 255, 0.75);
 }
 .pack[data-skin="iridescent"] .pack-title b {
   font-weight: 600;
@@ -171,6 +175,7 @@ html:not([data-animations="off"], [data-fx-idle="1"]) .pack-glow[data-live] {
   letter-spacing: 0.02em;
 }
 .pack[data-skin="iridescent"] .pack-title span {
+  opacity: 1;
   font-size: 4.4cqw;
   font-weight: 500;
 }

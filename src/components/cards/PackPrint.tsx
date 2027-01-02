@@ -1,25 +1,24 @@
 import { useEffect, useRef, useState } from "react";
-import auroraUrl from "@/assets/cards/pack-aurora.webp";
-import auroraMarkUrl from "@/assets/cards/pack-aurora-mark.webp";
+import nacreUrl from "@/assets/cards/pack-nacre.webp";
 import silkUrl from "@/assets/cards/pack-silk.webp";
 import silkMarkUrl from "@/assets/cards/pack-silk-mark.webp";
 import smokeUrl from "@/assets/cards/pack-smoke.webp";
 import smokeMarkUrl from "@/assets/cards/pack-smoke-mark.webp";
 import stdMarkUrl from "@/assets/cards/pack-std-mark.webp";
 import { InkMark } from "@/components/cards/InkMark";
-import { addAurora } from "@/lib/aurora";
 import type { CardPicture } from "@/lib/cardPaint";
 import { addEmberSmoke } from "@/lib/emberSmoke";
 import { useCardFx } from "@/lib/fx";
 import { markPhase } from "@/lib/markClock";
+import { addNacre } from "@/lib/nacre";
 import { addRoseSilk } from "@/lib/roseSilk";
 
-type Add = typeof addAurora;
+type Add = typeof addRoseSilk;
 
-/** The prints by theme: what moves, a still picture of it, and the logo on top. */
-const PRINTS: Record<string, { add: Add; still: string; mark: string }> = {
-  // the logo between northern lights and still water
-  iridescent: { add: addAurora, still: auroraUrl, mark: auroraMarkUrl },
+/** The prints by theme: what moves, a still picture of it, and the logo on top (if it isn't in there). */
+const PRINTS: Record<string, { add: Add; still: string; mark?: string }> = {
+  // the logo raised in mother of pearl
+  iridescent: { add: addNacre, still: nacreUrl },
   // the logo in black glass, in ruby smoke
   corruptruby: { add: addEmberSmoke, still: smokeUrl, mark: smokeMarkUrl },
   // the logo in dark glass on rose silk
@@ -54,7 +53,7 @@ function MovingPrint({ skin, live }: { skin: string; live: boolean }) {
     <div className="pack-print">
       <img src={still} alt="" draggable={false} />
       {fx && !calm && <Moving key={skin} add={add} live={live} />}
-      <img src={mark} alt="" draggable={false} />
+      {mark && <img src={mark} alt="" draggable={false} />}
     </div>
   );
 }
